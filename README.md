@@ -215,3 +215,15 @@ node simulate.js 30 out.json    # 自定义局数 / 输出文件
   - 公网发布：把项目目录（`index.html`、`styles.css`、`game.js`、`diorama3d.js`、`vendor/three.module.js`）上传到 GitHub Pages / Vercel / Netlify 等任意静态托管，即可用 https 链接在手机上打开。
   - 注意：Three.js 是 ES Module，`file://` 直接打开会自动退回 2D 场景；用静态服务器（本机或公网）才显示 3D 舞台。
 - **验收**：390×760 主 HUD / 战斗 / 编队 / 任务面板截图确认；360×640 战斗与主界面无遮挡、可点；导出存档码长度 720，重置后导入恢复 coins=321/crystals=7；console error 0；`node --check` 通过。
+
+## 阶段 6：PWA 离线与安装
+
+- **离线缓存**：新增 `sw.js`（Service Worker，缓存名 `guangyuan3088-v1`）。首次打开后把 11 项资源（页面、样式、脚本、`vendor/three.module.js`、manifest、4 个图标）写入缓存；之后断网也能打开游戏、探索、战斗与培养。
+  - 页面导航：网络优先，断网回退到缓存的 `index.html`；静态资源：缓存优先并在后台刷新（stale-while-revalidate），所以联网时会自动拿到新版本。
+- **安装到主屏幕**：`manifest.webmanifest`（名称「光渊纪元 · 3088」、`display: standalone`、竖屏、墨黑主题色 `#0b0a10`）+ `icons/`（192 / 512 / maskable 512 / apple-touch-icon，均由 `tools/make_icons.js` 用纯 Node 生成，无外部依赖）。
+  - 安卓 Chrome / 桌面 Chrome：地址栏或浏览器菜单「安装应用」；满足安装条件时，游戏「设置 → 离线与安装」里也会出现「安装到桌面」按钮。
+  - iPhone / iPad：Safari 底部「分享」→「添加到主屏幕」。
+- **设置 → 离线与安装**：显示当前状态（如「离线就绪 · 11 项」/「已缓存 N 项」/「需要 HTTPS 或 localhost」/「不支持离线缓存」），提供「立即缓存 / 检查更新」按钮；在线/离线切换时 toast 提示。
+- **训练师手册「30 秒上手」**：手册顶部新增 3 步新手卡（探索 → 束缚+压血+诱饵捕获 → 属性克制/探索满 10 次遇首领/进化）。
+- **验收**（2026-12-30）：`?dev=1` 下 Service Worker 已激活并接管页面（`controller=true`），缓存 11 项；manifest 返回 `application/manifest+json;charset=utf-8`；**停掉 8123 端口的本地服务器后重新加载页面**：标题、3D 画布与 `window.__GY` 均正常，`startWild()` 进入战斗并撤退成功，console error 0；设置面板显示「离线就绪 · 11 项」，「立即缓存 / 检查更新」提示「已检查更新，缓存保持最新」。
+- **注意**：Service Worker 只在 `https://` 或 `localhost` / `127.0.0.1` 下生效；`file://` 直接打开时离线缓存不可用（游戏仍可玩，为 2D 场景）。修改 `sw.js` 的缓存清单后，请把 `CACHE` 版本号加一（如 `guangyuan3088-v2`）以便旧缓存被清理。

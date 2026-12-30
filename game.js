@@ -1294,7 +1294,11 @@ function renderGuideSheet() {
     + (zoneEvents(z).length ? '<p class="muted" style="margin:6px 0 0">事件点：' + zoneEvents(z).map((e) => (eventDone(e.id) ? '✓ ' : '') + (e.type === 'npc' ? '⚔ ' : '▣ ') + e.name).join(' · ') + '</p>' : '') + '</div>';
   const tips = GUIDE_TIPS.map((g) => '<div class="card"><div class="row"><b>' + g.k + '</b></div>'
     + '<p class="muted" style="margin:6px 0 0;line-height:1.6">' + g.t + '</p></div>').join('');
-  openSheet('训练师手册', zoneCard + tips);
+  const startCard = '<div class="card guide-start"><div class="row"><b>30 秒上手</b><span class="pill cyan">新手先看这里</span></div>'
+    + '<ol class="guide-steps"><li><b>探索</b>：点画面空白处 / 按「探索」（空格），或走到发光物件旁拾取补给。</li>'
+    + '<li><b>战斗</b>：先点「捕光网 / 影网」束缚敌人 2 回合 → 攻击压低血量 → 点「道具」投属性诱饵捕获。</li>'
+    + '<li><b>成长</b>：光克暗、暗克光（×1.5）。探索满 ' + EXPLORE_NEED + ' 次遇首领；打不过就换克制属性、练级、进化。</li></ol></div>';
+  openSheet('训练师手册', startCard + zoneCard + tips);
 }
 
 function renderZoneSheet() {
@@ -1349,6 +1353,86 @@ function importSaveText(text) {
   } catch (e) { return false; }
 }
 
+/* ---------------- PWA：离线缓存与安装 ---------------- */
+const PWA = (() => {
+  let reg = null;
+  let installEvt = null;
+  let installed = false;
+  let lastErr = '';
+  const supported = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+  const secure = typeof location !== 'undefined' && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '[::1]');
+
+  function init() {
+    if (typeof window === 'undefined' || !window.addEventListener) return;
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+    window.addEventListener('appinstalled', () => { installed = true; installEvt = null; toast('已安装到桌面'); });
+    window.addEventListener('online', () => toast('网络已恢复'));
+    window.addEventListener('offline', () => toast('已离线 · 仍可继续游玩'));
+    if (!supported || !secure) return;
+    const start = () => {
+      navigator.serviceWorker.register('./sw.js').then((r) => {
+        reg = r;
+        r.addEventListener('updatefound', () => {
+          const w = r.installing;
+          if (!w) return;
+          w.addEventListener('statechange', () => {
+            if (w.state === 'installed' && navigator.serviceWorker.controller) toast('新版本已缓存，下次打开生效');
+          });
+        });
+      }).catch((e) => { lastErr = String((e && e.message) || e); });
+    };
+    if (document.readyState === 'complete') start();
+    else window.addEventListener('load', start, { once: true });
+  }
+
+  async function status() {
+    const out = {
+      supported: supported, secure: secure, controlled: false, cached: 0,
+      installable: !!installEvt,
+      installed: installed || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches),
+      error: lastErr
+    };
+    try {
+      if (supported && navigator.serviceWorker.controller) out.controlled = true;
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys();
+        for (const k of keys) {
+          if (k.indexOf('guangyuan3088') !== 0) continue;
+          const c = await caches.open(k);
+          const reqs = await c.keys();
+          out.cached = Math.max(out.cached, reqs.length);
+        }
+      }
+    } catch (e) { /* 状态显示失败不影响游玩 */ }
+    return out;
+  }
+
+  async function promptInstall() {
+    if (!installEvt) return false;
+    try {
+      installEvt.prompt();
+      const ch = await installEvt.userChoice;
+      if (ch && ch.outcome === 'accepted') { installed = true; installEvt = null; return true; }
+    } catch (e) { /* ignore */ }
+    installEvt = null;
+    return false;
+  }
+
+  async function refresh() {
+    try {
+      if (reg) {
+        await reg.update();
+        try { await Promise.all(['./index.html', './styles.css', './game.js', './diorama3d.js'].map((u) => fetch(u, { cache: 'no-store' }).catch(() => null))); } catch (e) {}
+        return true;
+      }
+      if (supported && secure) { reg = await navigator.serviceWorker.register('./sw.js'); return true; }
+    } catch (e) { lastErr = String((e && e.message) || e); }
+    return false;
+  }
+
+  return { init: init, status: status, promptInstall: promptInstall, refresh: refresh };
+})();
+
 function renderSettingsSheet() {
   const au = state.audio || { sound: true, sfxVol: 0.6, musicVol: 0.22 };
   const pct = (v) => Math.round(v * 100);
@@ -1361,6 +1445,11 @@ function renderSettingsSheet() {
     + '</div>'
     + '<div class="card"><b>存档</b><div class="muted" style="margin-top:6px">进度保存在本机浏览器 localStorage。可导出存档码换个设备继续玩；重置将清空所有怪兽与进度。</div>'
     + '<div class="btn-row"><button class="btn primary" id="exportBtn">导出存档</button><button class="btn" id="importBtn">导入存档</button><button class="btn" id="resetBtn">重置存档</button></div>'
+    + '</div>'
+    + '<div class="card"><div class="row"><b>离线与安装</b><span class="pill" id="pwaState">检测中…</span></div>'
+    + '<p class="muted" style="margin:6px 0 10px;line-height:1.6">首次打开后，游戏会把全部文件缓存到本机：断网也能继续探索、战斗和培养。安装到主屏幕后可像 App 一样全屏打开。</p>'
+    + '<div class="btn-row"><button class="btn primary" id="pwaInstall" style="display:none">安装到桌面</button><button class="btn" id="pwaRefresh">立即缓存 / 检查更新</button></div>'
+    + '<p class="muted" id="pwaHint" style="margin:8px 0 0;line-height:1.6"></p>'
     + '</div>');
   const syncAudioUI = () => {
     $('#audioState').textContent = au.sound ? '已开启' : '已静音';
@@ -1399,6 +1488,40 @@ function renderSettingsSheet() {
       + '<div class="btn-row"><button class="btn primary" id="doImport">导入并读取</button><button class="btn" id="closeImport">取消</button></div></div>');
     $('#closeImport').onclick = () => renderSettingsSheet();
     $('#doImport').onclick = () => { const ok = importSaveText($('#saveIn').value); if (!ok) toast('存档码无效，请检查后重试'); };
+  };
+  const paintPwa = () => {
+    PWA.status().then((st) => {
+      const el = $('#pwaState'); if (!el) return;
+      let label = '缓存准备中…', cls = 'pill';
+      if (!st.supported) label = '不支持离线缓存';
+      else if (!st.secure) label = '需要 HTTPS 或 localhost';
+      else if (st.cached > 0) { label = (st.controlled ? '离线就绪 · ' : '已缓存 ') + st.cached + ' 项'; cls = 'pill cyan'; }
+      if (st.installed) label += ' · 已安装';
+      el.textContent = label; el.className = cls;
+      const ib = $('#pwaInstall'); if (ib) ib.style.display = (st.installable && !st.installed) ? '' : 'none';
+      const hint = $('#pwaHint');
+      if (hint) {
+        let h = '';
+        if (!st.secure) h = '提示：离线缓存与安装需要 https:// 或 localhost 环境（GitHub Pages 线上版已满足）。';
+        else if (st.installed) h = '已安装到桌面：可以从主屏幕图标直接全屏打开，断网也能玩。';
+        else if (st.installable) h = '点「安装到桌面」把游戏装到主屏幕；iPhone 可在 Safari 点「分享 → 添加到主屏幕」。';
+        else h = 'iPhone / iPad：Safari 底部「分享」→「添加到主屏幕」；安卓 Chrome：右上角菜单 →「安装应用」或「添加到主屏幕」。';
+        if (st.error) h += '（缓存错误：' + st.error + '）';
+        hint.textContent = h;
+      }
+    });
+  };
+  paintPwa();
+  $('#pwaInstall').onclick = async () => {
+    const ok = await PWA.promptInstall();
+    if (ok) { toast('已安装到桌面'); paintPwa(); }
+    else toast('当前浏览器未提供安装入口，请用浏览器菜单「添加到主屏幕」');
+  };
+  $('#pwaRefresh').onclick = async () => {
+    toast('正在检查更新…');
+    const ok = await PWA.refresh();
+    toast(ok ? '已检查更新，缓存保持最新' : '当前环境不支持离线缓存');
+    paintPwa();
   };
 }
 
@@ -2077,6 +2200,9 @@ function init() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closeSheet(); }
   });
+
+  // PWA：注册离线缓存 Service Worker、监听安装与在线/离线状态
+  PWA.init();
 }
 
 // 开发调试后门（仅 URL ?dev=1 时激活，用于自动化验证）
@@ -2095,7 +2221,7 @@ if (/[?&]dev=1\b/.test(location.search)) {
     exploreStep, enterBattle, startWild, endBattle, renderHud, renderBattleAll, collectPickup,
     triggerEvent, startNpcBattle, nearbyEvent, eventDone, zoneEvents, EXPLORE_NEED,
     newInstance, SPECIES, SPECIES_MAP, ZONES, EVOS, ACHIEVEMENTS, evolveMonster, checkAchievements,
-    upgradeSkill, boostedMove, skillLv, skillUpCost, dailyInfo, startDaily, finishDaily, todayStr,
+    upgradeSkill, boostedMove, skillLv, skillUpCost, dailyInfo, startDaily, finishDaily, todayStr, PWA,
     jumpZone(i) { state.zoneIdx = i; state.explored = EXPLORE_NEED; saveState(); renderHud(); },
     setExplored(n) { state.explored = n; saveState(); },
     spawnBoss() { state.explored = EXPLORE_NEED; startWild(); },
