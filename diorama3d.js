@@ -1282,6 +1282,14 @@ function createDiorama() {
     slot.mesh.visible = true;
     slot.mesh.scale.set(1, 0.01, 1);
   }
+  // 拾取后只隐藏网格、把点光强度归零，绝不隐藏含灯的组：
+  // 场景里点光数量一旦变化，Three.js 会给所有材质重新编译着色器（实测拾取瞬间 1 帧卡顿 ~1 秒）。
+  function setPickupGone(pk, gone) {
+    if (pk.hidden === gone) return;
+    pk.hidden = gone;
+    pk.g.traverse((c) => { if (c.isMesh) c.visible = !gone; });
+    if (pk.light) pk.light.intensity = gone ? 0 : 0.9;
+  }
   function fireRing(x = 0, z = 0.2, color = null, big = false) {
     const slot = rings.find((r) => r.life <= 0) || rings[0];
     slot.life = slot.max = big ? 1.1 : 0.85;
@@ -1548,8 +1556,9 @@ function createDiorama() {
       let near = null;
       for (const pk of pkList) {
         const gone = pk.taken || !!takenSet[pk.id];
-        pk.g.visible = !gone;
-        if (gone) continue;
+        if (gone) pk.taken = true;
+        setPickupGone(pk, gone);
+        if (gone) { pk.light.intensity = 0; continue; }
         pk.g.rotation.y = elapsed * 0.9 + pk.phase;
         pk.core.position.y = pk.baseY + Math.sin(elapsed * 1.8 + pk.phase) * 0.12;
         if (pk.ring) { pk.ring.rotation.z = elapsed * 0.6; pk.ring.position.y = pk.core.position.y; }
@@ -1592,7 +1601,7 @@ function createDiorama() {
           const host = gameHost();
           if (host && typeof host.collectPickup === 'function') {
             const ok = host.collectPickup(near.id);
-            if (ok) { near.taken = true; near.g.visible = false; fireRing(near.g.position.x, near.g.position.z, THEMES[zoneKey]?.accent ?? 0xffe08a, true); }
+            if (ok) { near.taken = true; setPickupGone(near, true); near.light.intensity = 0; fireRing(near.g.position.x, near.g.position.z, THEMES[zoneKey]?.accent ?? 0xffe08a, true); }
           }
         }
       }

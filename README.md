@@ -218,7 +218,7 @@ node simulate.js 30 out.json    # 自定义局数 / 输出文件
 
 ## 阶段 6：PWA 离线与安装
 
-- **离线缓存**：新增 `sw.js`（Service Worker，缓存名 `guangyuan3088-v1`）。首次打开后把 11 项资源（页面、样式、脚本、`vendor/three.module.js`、manifest、4 个图标）写入缓存；之后断网也能打开游戏、探索、战斗与培养。
+- **离线缓存**：新增 `sw.js`（Service Worker，缓存名 `guangyuan3088-v2`）。首次打开后把 11 项资源（页面、样式、脚本、`vendor/three.module.js`、manifest、4 个图标）写入缓存；之后断网也能打开游戏、探索、战斗与培养。
   - 页面导航：网络优先，断网回退到缓存的 `index.html`；静态资源：缓存优先并在后台刷新（stale-while-revalidate），所以联网时会自动拿到新版本。
 - **安装到主屏幕**：`manifest.webmanifest`（名称「光渊纪元 · 3088」、`display: standalone`、竖屏、墨黑主题色 `#0b0a10`）+ `icons/`（192 / 512 / maskable 512 / apple-touch-icon，均由 `tools/make_icons.js` 用纯 Node 生成，无外部依赖）。
   - 安卓 Chrome / 桌面 Chrome：地址栏或浏览器菜单「安装应用」；满足安装条件时，游戏「设置 → 离线与安装」里也会出现「安装到桌面」按钮。
@@ -227,3 +227,12 @@ node simulate.js 30 out.json    # 自定义局数 / 输出文件
 - **训练师手册「30 秒上手」**：手册顶部新增 3 步新手卡（探索 → 束缚+压血+诱饵捕获 → 属性克制/探索满 10 次遇首领/进化）。
 - **验收**（2026-12-30）：`?dev=1` 下 Service Worker 已激活并接管页面（`controller=true`），缓存 11 项；manifest 返回 `application/manifest+json;charset=utf-8`；**停掉 8123 端口的本地服务器后重新加载页面**：标题、3D 画布与 `window.__GY` 均正常，`startWild()` 进入战斗并撤退成功，console error 0；设置面板显示「离线就绪 · 11 项」，「立即缓存 / 检查更新」提示「已检查更新，缓存保持最新」。
 - **注意**：Service Worker 只在 `https://` 或 `localhost` / `127.0.0.1` 下生效；`file://` 直接打开时离线缓存不可用（游戏仍可玩，为 2D 场景）。修改 `sw.js` 的缓存清单后，请把 `CACHE` 版本号加一（如 `guangyuan3088-v2`）以便旧缓存被清理。
+
+
+## 修复：拾取物件时卡顿（2026-12-30）
+
+- **现象**：在地图上走到 / 点击光尘结晶或诱饵补给箱、拾取成功的那一瞬间画面会卡住约 1 秒。
+- **原因**：每个可收集物都挂着一盏 `PointLight`，拾取后旧代码把整个拾取物分组 `visible = false`，场景里的点光数量随之变化；Three.js 的着色器按「灯光数量」编译，数量一变就要给场景里所有材质重新编译着色器（实测拾取瞬间 `renderer.info.programs` 从 9 涨到 16，单帧 1040ms）。
+- **修复**（`diorama3d.js` 新增 `setPickupGone(pk, gone)`）：拾取后只隐藏该拾取物的网格并把它的点光强度归零（`intensity = 0`），灯光对象本身仍留在场景里，灯光数量不变，着色器不再重编译。
+- **验收**：同一段 rAF 采样（2.6 秒）拾取前中位 13.3ms、最大 1040ms → 修复后中位 13.3ms、最大 13.5ms，无任何 >25ms 的帧；拾取物网格隐藏、灯光强度 0，拾取奖励与存档正常，console error 0。
+- **注意**：Service Worker 缓存名升到 `guangyuan3088-v2`，旧缓存会在新版本激活时自动清除。
