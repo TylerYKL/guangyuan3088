@@ -83,15 +83,15 @@ URL 加 `?dev=1` 时暴露 `window.__GY`（state、battle、spawnBoss、jumpZone
 
 只使用 Three.js（r160）的程序化建模，不依赖任何外部建模工具或贴图：
 
-- **3D 人物（可行走）**：训练师「Kael」是一个带关节的 3D 角色，造型参考 Kael.png——黑色短发（蓬松刘海）、左眼蓝色战术目镜、黑色连帽夹克（立领 + 前襟 + 胸牌工牌）、工装裤护膝 + 黑色战术靴（鞋底蓝光）、腕表、腰间工具罐与绿色终端、左手匕首。待机呼吸、行走摆腿、夹克后摆随步伐摆动；strike / hurt / cheer 有前冲、后仰、跳跃挥匕首动作。
+- **3D 人物（可行走）**：训练师「Kael」是一个 **25 根骨骼驱动的骨骼蒙皮角色（`THREE.SkinnedMesh`）**（见「阶段 7：骨骼蒙皮改造」），造型参考 Kael.png——黑色短发（蓬松刘海）、左眼蓝色战术目镜、黑色连帽夹克（立领 + 前襟 + 胸牌工牌）、工装裤护膝 + 黑色战术靴（鞋底蓝光）、腕表、腰间工具罐与绿色终端、左手匕首。待机呼吸、行走摆腿、夹克后摆随步伐摆动；strike / hurt / cheer 有前冲、后仰、跳跃挥匕首动作——全部由骨骼旋转/位移驱动。
 - **3D 地图（三个区域各有独立可行走地图）**：约 14.4 × 10.4 的矩形广场，含四周带灯带的围墙、北侧门洞凹室（传送门拱门）、中央能量核心（旋转八面体）、4 根霓虹立柱、2 块悬浮广告牌、贴墙管线（TubeGeometry）、悬浮水晶 ×6、招牌柱、冷却罐、裂隙晶簇、通风口与穹顶星点。地面用 2D canvas 画成程序化贴图（CanvasTexture）：B-01 锈熄街区 = 断裂石板 + 锈迹；B-02 冷却中枢 = 金属格栅 + 冷却液管线；B-03 裂隙深渊 = 暗紫裂隙 + 符文环。
 - **移动与碰撞**：点击地面 → 角色走向目标；`WASD` / 方向键（相对相机朝向）行走；屏幕上左下角触屏方向键（▲◀▼▶）与「探索」按钮。角色有半径 0.42 的圆形碰撞，围墙内与门洞限定区域，立柱/核心/冷却罐/晶簇/通风口为圆形障碍；遇到障碍时沿切线滑动。移动中角色朝行进方向转身、摆腿、留下脚下光圈。
 - **相机**：跟随角色的 3/4 俯视视角（约 56° 俯角），平滑跟随；点击地面移动、拖动环视（方位角 ±1.0 rad）、滚轮缩放（0.6×–1.7×）、`R` 回正。
-- **同伴怪兽（3D，按种族分化）**：8 种怪兽各有独立 3D 模型（体型比例、耳朵/角/光环、尾巴、翅膀、背鳍、配色与点光），跟随在角色左后方半个身位；随「当前出战兽」自动切换，进化形态加星冠光环。微光萤有触角、发光尾灯与小光翼等萤火虫特征；上下浮动、眨眼、光斑闪烁。
+- **同伴怪兽（3D，按种族分化）**：8 种怪兽各有独立 3D 模型（体型比例、耳朵/角/光环、尾巴、翅膀、背鳍、配色与点光），同样由 `SkinRig` 骨骼蒙皮搭建（身体/头/眼/耳/尾/翅/鳍/触角/星冠都是骨骼），跟随在角色左后方半个身位；随「当前出战兽」自动切换，进化形态加星冠光环。微光萤有触角、发光尾灯与小光翼等萤火虫特征；上下浮动、眨眼、光斑闪烁、扇翅摆尾都是骨骼动画。
 - **灯光与渲染**：`WebGLRenderer`（antialias、PCF 软阴影、ACES 色调映射、sRGB 输出），`PerspectiveCamera` 随宽高比自适应；`HemisphereLight` + `AmbientLight` + 暖色主光（2048² 阴影，覆盖整张地图）+ 冷色补光 + 紫/青轮廓光 + 角色正面补光 + 传送门/核心/立柱/光杖/怪兽/角色脚下的点光源；线性雾（34–70，从地图外缘开始）。
 - **特效**：光尘粒子群（260 点、上浮循环、随主题变色）、能量光束（出手）、冲击环（欢呼/区域切换）、区域切换光柱、脚步光圈。特效随 `trainerReaction()`（strike / hurt / cheer）、`enterBattle()`、`exploreStep()` 等触发。
 - **交互与接入**：`index.html` 的 importmap 把 `three` 指向 `./vendor/three.module.js`；`diorama3d.js` 暴露 `window.__GY3D`（`setTheme / setBattle / react / syncZone / moveTo / teleport / playerPos / screenToGround / setInteract` 等），`game.js` 在 `trainerReaction`、`enterBattle`、`endBattle`、`exploreStep`、`renderHud` 中调用；3D 初始化失败时静默退回原 2D 场景。
-- **性能**：约 3.1 万三角形、约 200 次绘制调用；页面隐藏（`document.hidden`）时暂停渲染与移动。
+- **性能**：约 3.7 万三角形、约 150 次绘制调用（159 个蒙皮网格，骨架按材质合批）；页面隐藏（`document.hidden`）时暂停渲染与移动。
 
 > 运行方式：3D 模块是 ES module，必须通过 HTTP 打开（`python -m http.server 8123` 或 `npx serve .`，再访问 `http://localhost:8123`），直接双击 `index.html` 会退回 2D 场景。
 
@@ -236,3 +236,14 @@ node simulate.js 30 out.json    # 自定义局数 / 输出文件
 - **修复**（`diorama3d.js` 新增 `setPickupGone(pk, gone)`）：拾取后只隐藏该拾取物的网格并把它的点光强度归零（`intensity = 0`），灯光对象本身仍留在场景里，灯光数量不变，着色器不再重编译。
 - **验收**：同一段 rAF 采样（2.6 秒）拾取前中位 13.3ms、最大 1040ms → 修复后中位 13.3ms、最大 13.5ms，无任何 >25ms 的帧；拾取物网格隐藏、灯光强度 0，拾取奖励与存档正常，console error 0。
 - **注意**：Service Worker 缓存名升到 `guangyuan3088-v2`，旧缓存会在新版本激活时自动清除。
+
+## 阶段 7：骨骼蒙皮改造（2026-12-31）
+
+- **做法**：不引入任何外部模型文件（不需要 `.stl` / `.glb` / `.gltf`），在 `diorama3d.js` 内新增 `SkinRig` 工具：`Bone` 建骨架 → 零件按材质分桶合并成 `THREE.SkinnedMesh`（手写 `skinIndex` / `skinWeight` 顶点属性）→ `new THREE.Skeleton(bones)` 绑定。模型仍然是「代码即模型」，但变形与动作全部由骨骼驱动。
+- **Kael 训练师**：25 根骨骼（hips / spine / chest / head / armL·R / foreArmL·R / handL·R / thighL·R / shinL·R / footL·R / cape / capeTip / weapon / orb / orbRing / core / coreHalo / eye），32 个蒙皮网格、约 3.8 万顶点；躯干/腿/手臂/披风/靴筒/护膝在关节处做双骨骼权重过渡（blend），弯曲不撕裂。
+- **动画全部走骨骼**：行走（大腿 ±0.62 rad、小腿跟随、手臂反向摆动、披风后飘、身体起伏）；待机（呼吸、眨眼、光球与核心自转）；`react('strike')` 扭腰举匕首前刺、`react('hurt')` 后仰后移、`react('cheer')` 双臂上举 + 跳跃。
+- **8 种怪兽 + 进化态**：`buildMonster(speciesId, { evolved })` 改为 `SkinRig`：body / head / eyeL·R / earL·R / dome / tail / wingL·R / armL·R / footL·R / fin / antennaL·R / crown 等骨骼按种族存在；呼吸起伏、头部转动、眨眼、耳朵抖动、尾巴摆动、翅膀扇动、触角摆动、背鳍、星冠自转、小碎步都是骨骼动画。
+- **环境道具骨骼化**：传送门、中央能量核心（核心球 + 两道环）、4 根立柱（灯带/顶灯）、2 块悬浮广告牌、6 枚悬浮水晶、冷却液面、B-02 蒸汽、B-03 浮石 + 光环、3 处拾取物（光尘结晶 / 诱饵补给箱）、每区 2 个事件点（NPC / 石碑）都改为 `SkinRig`，原有浮动、自转、脉动等动画改为驱动骨骼。
+- **兼容**：拾取物隐藏仍用 `setPickupGone()`（只隐藏蒙皮网格、点光强度归零，灯光数量不变 → 不触发着色器重编译，无卡顿）；`disposeObject()` 额外释放 `SkinnedMesh` 的 `skeleton`；`__GY3D.pet` 改为 getter，换兽重建后引用不失效。
+- **验收**（2026-12-31，`?dev=1`，本地 8126 端口）：`node --check diorama3d.js` 通过；无头测试 trainer 32 meshes / 25 bones / 38418 verts，8 种怪兽 + 进化态 badAttr 0 / nan 0 / restErr 0.0000；浏览器内蒙皮网格全部带骨架（场景 159 个 `SkinnedMesh`），console error 0；Kael 正面、行走、受击、攻击、欢呼截图确认骨骼动画生效；8 种怪兽 + 微光萤进化态逐一截图形态各异；三区环境、事件点触发（锈蚀石碑 crystals 2→5、explored 不变）与野生战/首领战/撤退回归通过；拾取 rAF 采样 196 帧中位 13.3ms、最大 13.5ms、无 >25ms 帧，`renderer.info.programs` 20 → 20。
+- **注意**：Service Worker 缓存名升到 `guangyuan3088-v3`，旧缓存会在新版本激活时自动清除。

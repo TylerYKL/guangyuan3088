@@ -1,6 +1,6 @@
 # 光渊纪元 · 3088 — 开发计划与建议
 
-> 记录日期：2026-12-30。状态：**阶段 0–6 全部完成**。
+> 记录日期：2026-12-31。状态：**阶段 0–6 全部完成；阶段 7 · 骨骼蒙皮改造已完成 ✅**。
 
 ## 当前状态与目标
 
@@ -58,6 +58,12 @@
 - 验收：首次打开后 Service Worker 激活并缓存 11 项资源；关掉本地服务器后重新打开页面仍可加载 3D 场景、遇敌、撤退；console error 0；设置面板可查看状态并「立即缓存 / 检查更新」。
 - 验收记录（2026-12-30）：`?dev=1` 下 `navigator.serviceWorker.controller=true`、`cacheKeys=["guangyuan3088-v1"]`、缓存 11 项（./、index.html、styles.css、game.js、diorama3d.js、vendor/three.module.js、manifest.webmanifest、4 个图标）；manifest 返回 `application/manifest+json;charset=utf-8`；停掉 8123 端口的 node 进程后重新加载页面：标题、3D 画布、`window.__GY` 均在，`startWild()` 进入战斗并撤退成功，console error 0；设置面板显示「离线就绪 · 11 项」，点击「立即缓存 / 检查更新」提示「已检查更新，缓存保持最新」；手册顶部「30 秒上手」3 步卡片显示正常。
 - 说明：安装入口依赖浏览器 `beforeinstallprompt`（桌面 Chrome / 安卓 Chrome 满足条件时出现「安装到桌面」按钮）；iPhone 用 Safari「分享 → 添加到主屏幕」。
+
+### 阶段 7 · 骨骼蒙皮改造（已完成 ✅）
+- 内容：在 `diorama3d.js` 内实现 `SkinRig`（Bone 骨架 + 合并 SkinnedMesh + 手写 skinIndex/skinWeight 权重），把 Kael 训练师、8 种怪兽（含进化态）以及所有会动的环境道具（传送门、能量核心、立柱灯带、悬浮广告牌、悬浮水晶、冷却液面、B-02 蒸汽、B-03 浮石 + 光环、3 处拾取物、每区 2 个事件点）改为骨骼驱动；行走/待机/攻击/受击/欢呼、呼吸/眨眼/扇翅/摆尾、浮动/自转/脉动全部改为骨骼动画。
+- 依据：用户要求「人物建模使用骨骼」，澄清后选定「程序内做真骨骼蒙皮角色」且范围为「全场景（人物 + 怪兽 + 环境道具）」，保持零外部模型文件、零依赖。
+- 验收：`node --check diorama3d.js` 通过；无头测试 trainer 32 meshes / 25 bones / 38418 verts，8 怪兽 + 进化态无坏权重、无 NaN；浏览器（?dev=1，8126）场景 159 个 SkinnedMesh 全部绑定骨架，console error 0；Kael 正面/行走/受击/攻击/欢呼与 8 怪兽 + 进化态截图通过；三区环境、事件点触发、野生战/首领战/撤退回归通过；拾取 rAF 采样 196 帧中位 13.3ms、最大 13.5ms、无 >25ms 帧，programs 20 → 20（无着色器重编译）。
+- 验收记录（2026-12-31）：`__GY3D.setPet` 逐一截图 umbry / glint / shade / mirus / noctis / solara / voidmaw / lumi(evolved)；`__GY.jumpZone(1|2)` 截图 B-02 / B-03；B-01 锈蚀石碑触发 crystals 2→5、explored 不变；野生战（shade）→ 撤退成功；首领战（锈蚀的看守兽）→ 战败后安全区回复流程正常；localStorage 测试存档已清空还原新档；SW 缓存升到 `guangyuan3088-v3`。
 
 ---
 

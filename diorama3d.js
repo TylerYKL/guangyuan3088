@@ -72,21 +72,214 @@ function grp(parent, x = 0, y = 0, z = 0) {
 }
 
 /* ================================================================
- * 一、建模：训练师「Kael」—— 黑夹克少年（参考图 Kael.png）
+ * 0. 程序内骨骼蒙皮工具（SkinRig）
+ *    - Bone 搭骨架：位置/旋转都以「模型空间 rest 姿态」书写，自动换算成父骨骼局部坐标
+ *    - 几何体顶点写入 skinIndex / skinWeight 绑定到骨骼（支持两骨骼平滑混合）
+ *    - 同材质部件合并为一个 SkinnedMesh；多材质拆成多个共享同一骨架的 SkinnedMesh
+ *    - 全部在运行时生成，不引入任何外部模型文件（保持零依赖）
+ * ================================================================ */
+function SkinRig() {
+  const bones = [];
+  const byName = {};
+  const restWorld = new Map();      // Bone -> 模型空间 rest 矩阵
+  const rootBone = new THREE.Bone();
+  rootBone.name = 'rigRoot';
+  bones.push(rootBone);
+  byName.rigRoot = rootBone;
+  restWorld.set(rootBone, new THREE.Matrix4());
+  const buckets = new Map();        // material -> { material, chunks: [] }
+  let pieceCount = 0;
+  let vertCount = 0;
+
+  const eulerOf = (o) => new THREE.Euler(o.rx || 0, o.ry || 0, o.rz || 0, o.order || 'XYZ');
+  function composeLocal(x, y, z, o = {}) {
+    const sc = o.scale;
+    const s = Array.isArray(sc) ? new THREE.Vector3(sc[0], sc[1], sc[2]) : new THREE.Vector3().setScalar(sc == null ? 1 : sc);
+    return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(eulerOf(o)), s);
+  }
+
+  // 定义骨骼（模型空间 rest 姿态）
+  function bone(name, parentName, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+    if (byName[name]) throw new Error('SkinRig: 重复骨骼 ' + name);
+    const b = new THREE.Bone();
+    b.name = name;
+    const parent = (parentName && byName[parentName]) || rootBone;
+    const pm = restWorld.get(parent);
+    b.position.set(x, y, z).applyMatrix4(pm.clone().invert());
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
+    const pq = new THREE.Quaternion();
+    pm.decompose(new THREE.Vector3(), pq, new THREE.Vector3());
+    b.quaternion.copy(pq.invert().multiply(q));
+    parent.add(b);
+    restWorld.set(b, pm.clone().multiply(new THREE.Matrix4().compose(b.position, b.quaternion, b.scale)));
+    byName[name] = b;
+    bones.push(b);
+    b.userData.rest = { x, y, z, rx, ry, rz };
+    return b;
+  }
+
+  // 骨骼局部坐标点 → 模型空间 rest 坐标（用于给挂在旋转骨骼上的部件定支点）
+  function point(boneName, x = 0, y = 0, z = 0) {
+    const m = restWorld.get(byName[boneName]);
+    if (!m) throw new Error('SkinRig: 未知骨骼 ' + boneName);
+    return new THREE.Vector3(x, y, z).applyMatrix4(m);
+  }
+
+  // 直接以模型空间矩阵放置（例如沿球面法线朝向的光斑）
+  function addMatrix(geo, material, boneName, matrix, opts = {}) {
+    return addChunk(geo, material, boneName, matrix, opts);
+  }
+  // 把模型空间坐标换算到某根骨骼的局部坐标（用于挂在已旋转骨骼上的部件）
+  function toLocal(boneName, x, y, z) {
+    const m = restWorld.get(byName[boneName]);
+    return new THREE.Vector3(x, y, z).applyMatrix4(m.clone().invert());
+  }
+
+  function addChunk(geo, material, boneName, matrix, opts = {}) {
+    const b = byName[boneName];
+    if (!b) throw new Error('SkinRig: 未知骨骼 ' + boneName);
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    g.applyMatrix4(matrix);
+    const pos = g.getAttribute('position');
+    const nor = g.getAttribute('normal');
+    const uv = g.getAttribute('uv');
+    const n = pos.count;
+    const idx = new Uint16Array(n * 4);
+    const wgt = new Float32Array(n * 4);
+    const bi = bones.indexOf(b);
+    let oi = -1, axis = 1, from = 0, to = 0;
+    if (opts.blend) {
+      const ob = byName[opts.blend.bone];
+      if (!ob) throw new Error('SkinRig: 未知混合骨骼 ' + opts.blend.bone);
+      oi = bones.indexOf(ob);
+      axis = opts.blend.axis === 'x' ? 0 : opts.blend.axis === 'z' ? 2 : 1;
+      from = opts.blend.from; to = opts.blend.to;
+    }
+    const arr = pos.array;
+    for (let i = 0; i < n; i++) {
+      idx[i * 4] = bi;
+      if (oi >= 0) {
+        const v = arr[i * 3 + axis];
+        let w = (v - to) / (from - to);
+        w = w < 0 ? 0 : w > 1 ? 1 : w;
+        w = w * w * (3 - 2 * w);            // smoothstep：关节处平滑过渡
+        idx[i * 4 + 1] = oi;
+        wgt[i * 4] = w; wgt[i * 4 + 1] = 1 - w;
+      } else {
+        wgt[i * 4] = 1;
+      }
+    }
+    let bucket = buckets.get(material);
+    if (!bucket) { bucket = { material, chunks: [] }; buckets.set(material, bucket); }
+    bucket.chunks.push({ pos: pos.array, nor: nor ? nor.array : null, uv: uv ? uv.array : null, idx, wgt, n });
+    pieceCount++; vertCount += n;
+    g.dispose();
+    return matrix;
+  }
+
+  // 模型空间摆放（x,y,z + 旋转/缩放选项），绑定到 boneName
+  function add(geo, material, boneName, x = 0, y = 0, z = 0, opts = {}) {
+    return addChunk(geo, material, boneName, composeLocal(x, y, z, opts), opts);
+  }
+  // 骨骼局部空间摆放（相对骨骼 rest 原点）
+  function addLocal(geo, material, boneName, x = 0, y = 0, z = 0, opts = {}) {
+    const m = restWorld.get(byName[boneName]).clone().multiply(composeLocal(x, y, z, opts));
+    return addChunk(geo, material, boneName, m, opts);
+  }
+
+  function build(name = 'rig') {
+    const group = new THREE.Group();
+    group.name = name;
+    group.add(rootBone);
+    const meshes = [];
+    for (const bucket of buckets.values()) {
+      const chunks = bucket.chunks;
+      let total = 0, hasUv = true;
+      for (const c of chunks) { total += c.n; if (!c.uv) hasUv = false; }
+      const pos = new Float32Array(total * 3);
+      const nor = new Float32Array(total * 3);
+      const uv = new Float32Array(total * 2);
+      const idx = new Uint16Array(total * 4);
+      const wgt = new Float32Array(total * 4);
+      let o = 0;
+      for (const c of chunks) {
+        pos.set(c.pos, o * 3);
+        if (c.nor) nor.set(c.nor, o * 3);
+        if (c.uv) uv.set(c.uv, o * 2);
+        idx.set(c.idx, o * 4);
+        wgt.set(c.wgt, o * 4);
+        o += c.n;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      if (hasUv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+      geo.setAttribute('skinWeight', new THREE.BufferAttribute(wgt, 4));
+      geo.computeBoundingSphere();
+      const mesh = new THREE.SkinnedMesh(geo, bucket.material);
+      mesh.name = name + ':' + (bucket.material.name || 'mat');
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;   // 蒙皮后的包围盒由骨骼决定，关闭视锥剔除避免误裁
+      group.add(mesh);
+      meshes.push(mesh);
+    }
+    // 骨架逆矩阵必须按 rest 姿态计算：此刻 group 尚未移动/旋转
+    group.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton(bones);
+    for (const m of meshes) m.bind(skeleton);
+    return { group, meshes, skeleton, bones: byName, boneList: bones, pieces: pieceCount, verts: vertCount };
+  }
+
+  return { bone, add, addLocal, addMatrix, point, toLocal, build, bones: byName };
+}
+
+/* ================================================================
+ * 一、建模：训练师「Kael」—— 骨骼蒙皮角色
  *    黑色短发、战术目镜、黑色连帽夹克、内搭、工装裤+护膝、
- *    黑色战术靴（鞋底蓝光）、腰间挂件/怀表、手持匕首、手环。
+ *    黑色战术靴（鞋底蓝光）、腰间挂件/怀表、左手匕首、手环。
+ *    25 根骨骼：hips / spine / chest / head / 双臂 / 双腿 / 披风 / 武器 / 眼睛
  * ================================================================ */
 function buildTrainer() {
-  const root = grp(null);
-  root.name = 'trainer';
+  const rig = SkinRig();
+
+  // —— 骨架（rest 姿态：模型空间，+z 为角色正面）——
+  rig.bone('hips', null, 0, 0.86, 0);
+  rig.bone('spine', 'hips', 0, 1.0, 0);
+  rig.bone('chest', 'spine', 0, 1.2, 0);
+  rig.bone('head', 'chest', 0, 1.5, 0);
+  rig.bone('armL', 'chest', -0.31, 1.27, 0);
+  rig.bone('foreArmL', 'armL', -0.39, 1.03, 0.02);
+  rig.bone('handL', 'foreArmL', -0.445, 0.80, 0.035);
+  rig.bone('armR', 'chest', 0.31, 1.27, 0);
+  rig.bone('foreArmR', 'armR', 0.39, 1.03, 0.02);
+  rig.bone('handR', 'foreArmR', 0.445, 0.80, 0.035);
+  rig.bone('thighL', 'hips', -0.125, 0.82, 0);
+  rig.bone('shinL', 'thighL', -0.125, 0.5, 0);
+  rig.bone('footL', 'shinL', -0.125, 0.16, 0.02);
+  rig.bone('thighR', 'hips', 0.125, 0.82, 0);
+  rig.bone('shinR', 'thighR', 0.125, 0.5, 0);
+  rig.bone('footR', 'shinR', 0.125, 0.16, 0.02);
+  rig.bone('cape', 'chest', 0, 1.13, -0.17);
+  rig.bone('capeTip', 'cape', 0, 0.92, -0.185);
+  rig.bone('weapon', 'handL', -0.44, 0.78, 0.06, 0.12, 0, 0.35);
+  const orbP = rig.point('weapon', 0, 0.11, 0);
+  rig.bone('orb', 'weapon', orbP.x, orbP.y, orbP.z);
+  rig.bone('orbRing', 'weapon', orbP.x, orbP.y, orbP.z, Math.PI / 2, 0, 0);
+  rig.bone('core', 'chest', 0, 1.11, 0.228);
+  rig.bone('coreHalo', 'chest', 0, 1.11, 0.228);
+  rig.bone('eye', 'head', 0.07, 1.552, 0.176);
 
   // —— 材质：以黑灰为主，点缀冷蓝屏幕光 ——
   const jacket = mat(0x1c1d20, { rough: 0.62, metal: 0.12 });
   const jacketDark = mat(0x131417, { rough: 0.7, metal: 0.08 });
+  const collarMat = mat(0x131417, { rough: 0.7, metal: 0.08, side: THREE.DoubleSide });
   const tee = mat(0x2a2c30, { rough: 0.78, metal: 0.04 });
   const pants = mat(0x191a1d, { rough: 0.72, metal: 0.06 });
   const padMat = mat(0x101114, { rough: 0.5, metal: 0.2 });
   const bootMat = mat(0x141518, { rough: 0.55, metal: 0.15 });
+  const soleMat = mat(0x0a0b0c, { rough: 0.8, metal: 0.05 });
   const skin = mat(0xd8a98a, { rough: 0.62, metal: 0.02 });
   const hair = mat(0x111214, { rough: 0.5, metal: 0.05 });
   const metal = mat(0x2e3238, { rough: 0.38, metal: 0.72 });
@@ -94,183 +287,138 @@ function buildTrainer() {
   const blueGlow = glowMat(0x39c8ff, 1.8);
   const screenGreen = glowMat(0x8fe8c8, 0.9);
   const strapMat = mat(0x0d0e10, { rough: 0.6, metal: 0.1 });
+  const visorMat = mat(0x1e2226, { rough: 0.35, metal: 0.7 });
+  const visorFrameMat = mat(0x15181b, { rough: 0.3, metal: 0.75 });
+  const lensRingMat = mat(0x0e1114, { rough: 0.28, metal: 0.8 });
+  const lensMat = mat(0x1d6fa0, { rough: 0.2, metal: 0.4, emissive: 0x2aa8e0, ei: 0.9 });
+  const lensEdgeMat = mat(0x4a5560, { rough: 0.3, metal: 0.8 });
+  const eyeMat = mat(0x14161a, { rough: 0.3, metal: 0.1 });
+  const whiteMat = mat(0xffffff, { rough: 0.2, metal: 0 });
+  const badgeMat = mat(0xd8cfb4, { rough: 0.45, metal: 0.3 });
+  const mouthMat = mat(0x9a5f52, { rough: 0.65, metal: 0.05 });
+  const scarMat = mat(0x9a6052, { rough: 0.7, metal: 0.02 });
+  const watchMat = mat(0x16181c, { rough: 0.3, metal: 0.6 });
+  const terminalMat = mat(0x24282c, { rough: 0.35, metal: 0.5 });
 
-  // —— 双腿（工装裤）+ 护膝 + 战术靴 ——
-  const legGeo = new THREE.CapsuleGeometry(0.095, 0.5, 4, 12);
-  const legL = addMesh(root, legGeo, pants, -0.125, 0.47, 0);
-  const legR = addMesh(root, legGeo, pants, 0.125, 0.47, 0);
-  // 裤腿口袋
-  addMesh(legL, new THREE.BoxGeometry(0.13, 0.16, 0.06), jacketDark, -0.03, 0.02, 0.085);
-  addMesh(legR, new THREE.BoxGeometry(0.13, 0.16, 0.06), jacketDark, 0.03, 0.02, 0.085);
-  // 护膝（圆角方垫）
-  for (const s of [-1, 1]) {
-    const knee = addMesh(root, new THREE.BoxGeometry(0.17, 0.17, 0.07), padMat, s * 0.125, 0.56, 0.075);
-    knee.geometry.translate(0, 0, 0);
-  }
-  // 战术靴：鞋身 + 鞋底 + 蓝色鞋底灯
-  const bootGeo = new THREE.BoxGeometry(0.21, 0.14, 0.34);
-  for (const s of [-1, 1]) {
-    const boot = addMesh(root, bootGeo, bootMat, s * 0.125, 0.085, 0.055);
-    boot.geometry.translate(0, 0, 0);
-    addMesh(root, new THREE.BoxGeometry(0.225, 0.045, 0.36), mat(0x0a0b0c, { rough: 0.8, metal: 0.05 }), s * 0.125, 0.022, 0.055);
-    addMesh(root, new THREE.BoxGeometry(0.1, 0.022, 0.035), blueGlow, s * 0.125, 0.05, 0.21);
-    // 靴筒
-    addMesh(root, new THREE.CylinderGeometry(0.11, 0.12, 0.14, 12), bootMat, s * 0.125, 0.19, 0.01);
-  }
-  // 腰带
-  const belt = addMesh(root, new THREE.TorusGeometry(0.205, 0.022, 8, 26), strapMat, 0, 0.84, 0);
-  belt.rotation.x = Math.PI / 2;
-  addMesh(root, new THREE.BoxGeometry(0.07, 0.06, 0.04), metal, 0, 0.84, 0.205);
+  // 躯干混合：胸口以上跟 chest，腰以下跟 spine（关节处平滑过渡）
+  const torsoBlend = { bone: 'spine', axis: 'y', from: 1.32, to: 1.02 };
 
-  // —— 躯干：内搭 T 恤 + 连帽夹克 ——
-  const torso = grp(root, 0, 1.06, 0);
-  // 内搭
-  const teeMesh = addMesh(torso, new THREE.CapsuleGeometry(0.2, 0.32, 6, 16), tee, 0, 0.06, 0);
-  teeMesh.scale.set(1, 1, 0.7);
-  // 夹克外身（稍宽）
-  const chest = addMesh(torso, new THREE.CapsuleGeometry(0.25, 0.36, 6, 18), jacket, 0, 0.05, -0.005);
-  chest.scale.set(1, 1, 0.72);
-  // 夹克前襟开口：两条深色门襟（贴合胸廓弧面）
-  addMesh(torso, new THREE.BoxGeometry(0.035, 0.38, 0.03), jacketDark, -0.075, 0.04, 0.185).rotation.x = -0.05;
-  addMesh(torso, new THREE.BoxGeometry(0.035, 0.38, 0.03), jacketDark, 0.075, 0.04, 0.185).rotation.x = -0.05;
-  // 立领
-  const collar = addMesh(torso, new THREE.CylinderGeometry(0.15, 0.17, 0.09, 18, 1, true), jacketDark, 0, 0.28, -0.01);
-  collar.material.side = THREE.DoubleSide;
-  // 下摆
-  addMesh(torso, new THREE.CylinderGeometry(0.225, 0.24, 0.08, 16), jacket, 0, -0.2, 0).scale.z = 0.74;
-  // 胸前挂着的工牌 / 怀表（金色边框 + 浅色屏）
-  const badge = addMesh(torso, new THREE.BoxGeometry(0.075, 0.11, 0.02), metalLight, 0, 0.02, 0.205);
-  addMesh(torso, new THREE.BoxGeometry(0.05, 0.075, 0.012), mat(0xd8cfb4, { rough: 0.45, metal: 0.3 }), 0, 0.02, 0.216);
-  addMesh(torso, new THREE.BoxGeometry(0.008, 0.16, 0.008), strapMat, 0, 0.14, 0.2);
-  // 肩部背带
+  // —— 双腿：大腿/小腿（两骨骼混合）+ 护膝 + 战术靴 ——
   for (const s of [-1, 1]) {
-    addMesh(torso, new THREE.BoxGeometry(0.05, 0.3, 0.04), strapMat, s * 0.17, 0.1, 0.16).rotation.x = 0.12;
+    const k = s < 0 ? 'L' : 'R';
+    rig.add(new THREE.CapsuleGeometry(0.095, 0.5, 4, 12), pants, 'thigh' + k, s * 0.125, 0.47, 0,
+      { blend: { bone: 'shin' + k, axis: 'y', from: 0.58, to: 0.44 } });
+    rig.add(new THREE.BoxGeometry(0.13, 0.16, 0.06), jacketDark, 'thigh' + k, s * 0.155, 0.49, 0.085);           // 裤袋
+    rig.add(new THREE.BoxGeometry(0.17, 0.17, 0.07), padMat, 'thigh' + k, s * 0.125, 0.56, 0.075,
+      { blend: { bone: 'shin' + k, axis: 'y', from: 0.62, to: 0.50 } });                                          // 护膝
+    rig.add(new THREE.CylinderGeometry(0.11, 0.12, 0.14, 12), bootMat, 'shin' + k, s * 0.125, 0.19, 0.01,
+      { blend: { bone: 'foot' + k, axis: 'y', from: 0.26, to: 0.14 } });                                          // 靴筒
+    rig.add(new THREE.BoxGeometry(0.21, 0.14, 0.34), bootMat, 'foot' + k, s * 0.125, 0.085, 0.055);              // 鞋身
+    rig.add(new THREE.BoxGeometry(0.225, 0.045, 0.36), soleMat, 'foot' + k, s * 0.125, 0.022, 0.055);            // 鞋底
+    rig.add(new THREE.BoxGeometry(0.1, 0.022, 0.035), blueGlow, 'foot' + k, s * 0.125, 0.05, 0.21);              // 鞋底灯
   }
-  // —— 连帽（颈后）——
-  const hood = addMesh(torso, new THREE.SphereGeometry(0.17, 18, 12), jacket, 0, 0.22, -0.16);
-  hood.scale.set(1.15, 0.85, 0.8);
-  // 肩部：夹克垫肩（黑色圆滑）
+
+  // —— 腰带 + 腰间挂件（跟 hips）——
+  rig.add(new THREE.TorusGeometry(0.205, 0.022, 8, 26), strapMat, 'hips', 0, 0.84, 0, { rx: Math.PI / 2 });
+  rig.add(new THREE.BoxGeometry(0.07, 0.06, 0.04), metal, 'hips', 0, 0.84, 0.205);
+  rig.add(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 10), metal, 'hips', -0.2, 0.74, 0.1);
+  rig.add(new THREE.CylinderGeometry(0.026, 0.026, 0.1, 10), metalLight, 'hips', -0.2, 0.9, 0.1);
+  rig.add(new THREE.BoxGeometry(0.09, 0.13, 0.035), terminalMat, 'hips', 0.2, 0.76, 0.09);
+  rig.add(new THREE.BoxGeometry(0.06, 0.085, 0.012), screenGreen, 'hips', 0.2, 0.76, 0.114);
+  rig.add(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 8), metal, 'hips', 0.22, 0.9, 0.05);
+
+  // —— 躯干：内搭 T 恤 + 连帽夹克（胸口以下与 spine 混合）——
+  rig.add(new THREE.CapsuleGeometry(0.2, 0.32, 6, 16), tee, 'chest', 0, 1.12, 0, { scale: [1, 1, 0.7], blend: torsoBlend });
+  rig.add(new THREE.CapsuleGeometry(0.25, 0.36, 6, 18), jacket, 'chest', 0, 1.11, -0.005, { scale: [1, 1, 0.72], blend: torsoBlend });
+  rig.add(new THREE.BoxGeometry(0.035, 0.38, 0.03), jacketDark, 'chest', -0.075, 1.10, 0.185, { rx: -0.05, blend: torsoBlend });
+  rig.add(new THREE.BoxGeometry(0.035, 0.38, 0.03), jacketDark, 'chest', 0.075, 1.10, 0.185, { rx: -0.05, blend: torsoBlend });
+  rig.add(new THREE.CylinderGeometry(0.15, 0.17, 0.09, 18, 1, true), collarMat, 'chest', 0, 1.34, -0.01);
+  rig.add(new THREE.CylinderGeometry(0.225, 0.24, 0.08, 16), jacket, 'spine', 0, 0.86, 0, { scale: [1, 1, 0.74] });
+  rig.add(new THREE.BoxGeometry(0.075, 0.11, 0.02), metalLight, 'chest', 0, 1.08, 0.205, { blend: torsoBlend });
+  rig.add(new THREE.BoxGeometry(0.05, 0.075, 0.012), badgeMat, 'chest', 0, 1.08, 0.216, { blend: torsoBlend });
+  rig.add(new THREE.BoxGeometry(0.008, 0.16, 0.008), strapMat, 'chest', 0, 1.20, 0.2, { blend: torsoBlend });
   for (const s of [-1, 1]) {
-    addMesh(torso, new THREE.SphereGeometry(0.115, 16, 12), jacket, s * 0.3, 0.2, 0).scale.set(1.05, 0.85, 1);
+    rig.add(new THREE.BoxGeometry(0.05, 0.3, 0.04), strapMat, 'chest', s * 0.17, 1.16, 0.16, { rx: 0.12, blend: torsoBlend });
+    rig.add(new THREE.SphereGeometry(0.115, 16, 12), jacket, 'chest', s * 0.3, 1.26, 0, { scale: [1.05, 0.85, 1] });
   }
-  // —— 手臂：袖子 + 手 ——
+  rig.add(new THREE.SphereGeometry(0.17, 18, 12), jacket, 'chest', 0, 1.28, -0.16, { scale: [1.15, 0.85, 0.8] });
+
+  // —— 手臂：上臂/前臂（两骨骼混合）+ 袖口 + 手 + 右腕表 ——
   for (const s of [-1, 1]) {
-    const arm = addMesh(torso, new THREE.CapsuleGeometry(0.075, 0.34, 4, 12), jacket, s * 0.37, -0.03, 0.02);
-    arm.rotation.z = s * 0.2;
-    addMesh(torso, new THREE.CylinderGeometry(0.08, 0.075, 0.07, 12), jacketDark, s * 0.42, -0.2, 0.03);
-    addMesh(torso, new THREE.SphereGeometry(0.07, 12, 10), skin, s * 0.445, -0.29, 0.035);
-    // 上臂口袋（参考图右臂）
-    if (s > 0) addMesh(torso, new THREE.BoxGeometry(0.1, 0.11, 0.05), jacketDark, s * 0.39, 0.05, 0.06);
+    const k = s < 0 ? 'L' : 'R';
+    rig.add(new THREE.CapsuleGeometry(0.075, 0.34, 4, 12), jacket, 'arm' + k, s * 0.37, 1.03, 0.02,
+      { rz: s * 0.2, blend: { bone: 'foreArm' + k, axis: 'y', from: 1.13, to: 0.93 } });
+    rig.add(new THREE.CylinderGeometry(0.08, 0.075, 0.07, 12), jacketDark, 'foreArm' + k, s * 0.42, 0.86, 0.03);
+    rig.add(new THREE.SphereGeometry(0.07, 12, 10), skin, 'hand' + k, s * 0.445, 0.77, 0.035);
   }
-  // 右手腕表（屏幕微光）
-  addMesh(torso, new THREE.TorusGeometry(0.082, 0.018, 8, 18), metal, 0.42, -0.2, 0.03).rotation.z = 0.2;
-  addMesh(torso, new THREE.BoxGeometry(0.075, 0.06, 0.03), mat(0x16181c, { rough: 0.3, metal: 0.6 }), 0.47, -0.2, 0.075);
-  addMesh(torso, new THREE.BoxGeometry(0.05, 0.035, 0.012), blueGlow, 0.47, -0.2, 0.092);
+  rig.add(new THREE.BoxGeometry(0.1, 0.11, 0.05), jacketDark, 'armR', 0.39, 1.11, 0.06);
+  rig.add(new THREE.TorusGeometry(0.082, 0.018, 8, 18), metal, 'foreArmR', 0.42, 0.86, 0.03, { rz: 0.2 });
+  rig.add(new THREE.BoxGeometry(0.075, 0.06, 0.03), watchMat, 'foreArmR', 0.47, 0.86, 0.075);
+  rig.add(new THREE.BoxGeometry(0.05, 0.035, 0.012), blueGlow, 'foreArmR', 0.47, 0.86, 0.092);
 
-  // —— 腰间挂件：左侧工具罐、右侧绿色终端 ——
-  addMesh(root, new THREE.CylinderGeometry(0.032, 0.032, 0.16, 10), metal, -0.2, 0.74, 0.1);
-  addMesh(root, new THREE.CylinderGeometry(0.026, 0.026, 0.1, 10), metalLight, -0.2, 0.9, 0.1);
-  const terminal = addMesh(root, new THREE.BoxGeometry(0.09, 0.13, 0.035), mat(0x24282c, { rough: 0.35, metal: 0.5 }), 0.2, 0.76, 0.09);
-  addMesh(terminal, new THREE.BoxGeometry(0.06, 0.085, 0.012), screenGreen, 0, 0, 0.024);
-  addMesh(root, new THREE.CylinderGeometry(0.02, 0.02, 0.09, 8), metal, 0.22, 0.9, 0.05);
-
-  // —— 头部：黑色短发 + 脸 + 战术目镜 ——
-  const head = grp(root, 0, 1.5, 0);
-  // 脸：球体 + 略收的下颌
-  const skull = addMesh(head, new THREE.SphereGeometry(0.185, 28, 22), skin, 0, 0.06, 0.015);
-  skull.scale.set(0.95, 1.02, 0.95);
-  // 下颌轮廓（让脸更像少年，不是圆球）
-  addMesh(head, new THREE.SphereGeometry(0.125, 16, 12), skin, 0, -0.035, 0.05).scale.set(1.0, 0.9, 0.9);
-  // 脖子
-  addMesh(head, new THREE.CylinderGeometry(0.075, 0.085, 0.12, 12), skin, 0, -0.13, 0);
-  // 耳朵
-  for (const s of [-1, 1]) addMesh(head, new THREE.SphereGeometry(0.045, 10, 8), skin, s * 0.175, 0.05, 0.0).scale.set(0.5, 0.9, 0.7);
-  // —— 黑色短发：包裹头顶（半球壳）+ 前额蓬松刘海 + 两侧鬓角 ——
-  const hairTop = addMesh(head, new THREE.SphereGeometry(0.197, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55), hair, 0, 0.075, -0.005);
-  hairTop.scale.set(0.98, 0.98, 1.0);
-  // 后脑勺头发
-  addMesh(head, new THREE.SphereGeometry(0.185, 20, 14), hair, 0, 0.07, -0.045).scale.set(0.95, 0.92, 0.9);
-  // 前额刘海：几片扁椭球互相叠加，形成蓬松碎发（比尖刺自然）
-  const bang1 = addMesh(head, new THREE.SphereGeometry(0.085, 14, 10), hair, -0.085, 0.17, 0.135);
-  bang1.scale.set(1.2, 0.62, 0.72); bang1.rotation.z = 0.35; bang1.rotation.x = 0.3;
-  const bang2 = addMesh(head, new THREE.SphereGeometry(0.095, 14, 10), hair, 0.0, 0.18, 0.145);
-  bang2.scale.set(1.15, 0.62, 0.72); bang2.rotation.x = 0.35;
-  const bang3 = addMesh(head, new THREE.SphereGeometry(0.085, 14, 10), hair, 0.09, 0.165, 0.13);
-  bang3.scale.set(1.2, 0.6, 0.72); bang3.rotation.z = -0.35; bang3.rotation.x = 0.3;
-  // 顶部发丝翘起（一小撮呆毛/翘发）
-  const ahoge = addMesh(head, new THREE.ConeGeometry(0.03, 0.1, 6), hair, 0.02, 0.265, 0.03);
-  ahoge.rotation.x = -0.3; ahoge.rotation.z = -0.25;
-  // 两侧鬓角
+  // —— 头部：黑色短发 + 脸 + 战术目镜（跟 head）——
+  rig.add(new THREE.SphereGeometry(0.185, 28, 22), skin, 'head', 0, 1.56, 0.015, { scale: [0.95, 1.02, 0.95] });
+  rig.add(new THREE.SphereGeometry(0.125, 16, 12), skin, 'head', 0, 1.465, 0.05, { scale: [1, 0.9, 0.9] });
+  rig.add(new THREE.CylinderGeometry(0.075, 0.085, 0.12, 12), skin, 'chest', 0, 1.37, 0);            // 脖子跟 chest
   for (const s of [-1, 1]) {
-    const side = addMesh(head, new THREE.SphereGeometry(0.06, 12, 10), hair, s * 0.168, 0.09, 0.02);
-    side.scale.set(0.55, 1.1, 0.95);
+    rig.add(new THREE.SphereGeometry(0.045, 10, 8), skin, 'head', s * 0.175, 1.55, 0, { scale: [0.5, 0.9, 0.7] });
+    rig.add(new THREE.SphereGeometry(0.06, 12, 10), hair, 'head', s * 0.168, 1.59, 0.02, { scale: [0.55, 1.1, 0.95] });
   }
-  // —— 战术目镜：横跨额头的深色镜带 + 左眼圆形镜筒（参考图）——
-  // 镜带主体（稍薄，贴额头）
-  addMesh(head, new THREE.BoxGeometry(0.36, 0.06, 0.05), mat(0x1e2226, { rough: 0.35, metal: 0.7 }), 0, 0.115, 0.16);
-  // 左侧镜框（方形底 + 圆形镜筒）
-  addMesh(head, new THREE.BoxGeometry(0.14, 0.075, 0.055), mat(0x15181b, { rough: 0.3, metal: 0.75 }), -0.075, 0.105, 0.172);
-  // 左侧圆镜筒：外圈 + 蓝光镜片
-  const lensRing = addMesh(head, new THREE.CylinderGeometry(0.055, 0.06, 0.055, 20), mat(0x0e1114, { rough: 0.28, metal: 0.8 }), -0.075, 0.095, 0.2);
-  lensRing.rotation.x = Math.PI / 2;
-  const lens = addMesh(head, new THREE.CylinderGeometry(0.038, 0.038, 0.014, 20), mat(0x1d6fa0, { rough: 0.2, metal: 0.4, emissive: 0x2aa8e0, ei: 0.9 }), -0.075, 0.095, 0.232);
-  lens.rotation.x = Math.PI / 2;
-  // 镜筒外的一圈亮边
-  const lensEdge = addMesh(head, new THREE.TorusGeometry(0.045, 0.005, 6, 24), mat(0x4a5560, { rough: 0.3, metal: 0.8 }), -0.075, 0.095, 0.241);
-  // 镜带绕到耳后
-  for (const s of [-1, 1]) addMesh(head, new THREE.BoxGeometry(0.028, 0.05, 0.2), mat(0x1a1d20, { rough: 0.45, metal: 0.5 }), s * 0.172, 0.115, 0.04);
-  // 镜带上的小指示灯
-  addMesh(head, new THREE.BoxGeometry(0.018, 0.012, 0.01), blueGlow, 0.05, 0.12, 0.186);
-  // —— 右眼（露出的眼睛，稍大稍亮，带高光）——
-  const eyeL = addMesh(head, new THREE.SphereGeometry(0.026, 14, 12), mat(0x14161a, { rough: 0.3, metal: 0.1 }), 0.07, 0.052, 0.176);
-  eyeL.scale.set(1.25, 0.8, 0.45);
-  addMesh(head, new THREE.SphereGeometry(0.007, 8, 8), mat(0xffffff, { rough: 0.2, metal: 0 }), 0.078, 0.06, 0.19);
-  const eyeR = addMesh(head, new THREE.SphereGeometry(0.034, 14, 12), mat(0x1a1c1f, { rough: 0.3, metal: 0.1 }), -0.068, 0.06, 0.175);
-  eyeR.scale.set(1.1, 0.85, 0.5); eyeR.visible = false;
-  // 眉毛（右眉可见，左眉被目镜遮住）
-  addMesh(head, new THREE.BoxGeometry(0.07, 0.013, 0.02), hair, 0.07, 0.105, 0.178).rotation.z = 0.14;
-  // 鼻子
-  addMesh(head, new THREE.SphereGeometry(0.014, 10, 8), skin, 0, 0.025, 0.2).scale.set(0.9, 1.1, 0.8);
-  // 嘴（短横线）
-  addMesh(head, new THREE.BoxGeometry(0.05, 0.01, 0.02), mat(0x9a5f52, { rough: 0.65, metal: 0.05 }), 0.004, -0.045, 0.182);
-  // 右脸颊小疤痕
-  addMesh(head, new THREE.BoxGeometry(0.03, 0.007, 0.01), mat(0x9a6052, { rough: 0.7, metal: 0.02 }), 0.118, 0.01, 0.155).rotation.z = -0.6;
+  rig.add(new THREE.SphereGeometry(0.197, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.55), hair, 'head', 0, 1.575, -0.005, { scale: [0.98, 0.98, 1.0] });
+  rig.add(new THREE.SphereGeometry(0.185, 20, 14), hair, 'head', 0, 1.57, -0.045, { scale: [0.95, 0.92, 0.9] });
+  rig.add(new THREE.SphereGeometry(0.085, 14, 10), hair, 'head', -0.085, 1.67, 0.135, { scale: [1.2, 0.62, 0.72], rz: 0.35, rx: 0.3 });
+  rig.add(new THREE.SphereGeometry(0.095, 14, 10), hair, 'head', 0.0, 1.68, 0.145, { scale: [1.15, 0.62, 0.72], rx: 0.35 });
+  rig.add(new THREE.SphereGeometry(0.085, 14, 10), hair, 'head', 0.09, 1.665, 0.13, { scale: [1.2, 0.6, 0.72], rz: -0.35, rx: 0.3 });
+  rig.add(new THREE.ConeGeometry(0.03, 0.1, 6), hair, 'head', 0.02, 1.765, 0.03, { rx: -0.3, rz: -0.25 });
+  // 战术目镜
+  rig.add(new THREE.BoxGeometry(0.36, 0.06, 0.05), visorMat, 'head', 0, 1.615, 0.16);
+  rig.add(new THREE.BoxGeometry(0.14, 0.075, 0.055), visorFrameMat, 'head', -0.075, 1.605, 0.172);
+  rig.add(new THREE.CylinderGeometry(0.055, 0.06, 0.055, 20), lensRingMat, 'head', -0.075, 1.595, 0.2, { rx: Math.PI / 2 });
+  rig.add(new THREE.CylinderGeometry(0.038, 0.038, 0.014, 20), lensMat, 'head', -0.075, 1.595, 0.232, { rx: Math.PI / 2 });
+  rig.add(new THREE.TorusGeometry(0.045, 0.005, 6, 24), lensEdgeMat, 'head', -0.075, 1.595, 0.241);
+  for (const s of [-1, 1]) rig.add(new THREE.BoxGeometry(0.028, 0.05, 0.2), visorFrameMat, 'head', s * 0.172, 1.615, 0.04);
+  rig.add(new THREE.BoxGeometry(0.018, 0.012, 0.01), blueGlow, 'head', 0.05, 1.62, 0.186);
+  // 露出的眼睛（绑定 eye 骨骼，眨眼 = 骨骼缩放）
+  rig.add(new THREE.SphereGeometry(0.026, 14, 12), eyeMat, 'eye', 0.07, 1.552, 0.176, { scale: [1.25, 0.8, 0.45] });
+  rig.add(new THREE.SphereGeometry(0.007, 8, 8), whiteMat, 'eye', 0.078, 1.56, 0.19);
+  rig.add(new THREE.BoxGeometry(0.07, 0.013, 0.02), hair, 'head', 0.07, 1.605, 0.178, { rz: 0.14 });
+  rig.add(new THREE.SphereGeometry(0.014, 10, 8), skin, 'head', 0, 1.525, 0.2, { scale: [0.9, 1.1, 0.8] });
+  rig.add(new THREE.BoxGeometry(0.05, 0.01, 0.02), mouthMat, 'head', 0.004, 1.455, 0.182);
+  rig.add(new THREE.BoxGeometry(0.03, 0.007, 0.01), scarMat, 'head', 0.118, 1.51, 0.155, { rz: -0.6 });
 
-  // —— 夹克后摆（替代披风，短款连帽夹克后片，保留摆动）——
-  const capeG = addMesh(root, new THREE.PlaneGeometry(0.5, 0.42, 8, 8), mat(0x1c1d20, { rough: 0.66, metal: 0.1, side: THREE.DoubleSide }), 0, 0.92, -0.18);
-  capeG.rotation.x = 0.14;
-  const capeInner = addMesh(root, new THREE.PlaneGeometry(0.42, 0.34, 8, 8), mat(0x121316, { rough: 0.72, metal: 0.06, side: THREE.DoubleSide }), 0, 0.92, -0.2);
-  capeInner.rotation.x = 0.14;
+  // —— 夹克后摆：两骨骼混合（cape → capeTip），随行走/待机飘动 ——
+  const capeMat = mat(0x1c1d20, { rough: 0.66, metal: 0.1, side: THREE.DoubleSide });
+  const capeInnerMat = mat(0x121316, { rough: 0.72, metal: 0.06, side: THREE.DoubleSide });
+  const capeBlend = { bone: 'capeTip', axis: 'y', from: 1.05, to: 0.80 };
+  rig.add(new THREE.PlaneGeometry(0.5, 0.42, 8, 8), capeMat, 'cape', 0, 0.92, -0.18, { rx: 0.14, blend: capeBlend });
+  rig.add(new THREE.PlaneGeometry(0.42, 0.34, 8, 8), capeInnerMat, 'cape', 0, 0.92, -0.2, { rx: 0.14, blend: capeBlend });
 
-  // —— 左手匕首（参考图：左手持匕首，刀尖向下）——
-  const staff = grp(root, -0.44, 0.78, 0.06);   // 保留 parts.staff 名称以兼容动画
-  staff.rotation.z = 0.35; staff.rotation.x = 0.12;
-  addMesh(staff, new THREE.CylinderGeometry(0.024, 0.028, 0.16, 10), mat(0x1a1c20, { rough: 0.5, metal: 0.3 }), 0, 0.02, 0);   // 刀柄
-  addMesh(staff, new THREE.BoxGeometry(0.1, 0.03, 0.035), metal, 0, 0.1, 0);    // 护手
-  const blade = addMesh(staff, new THREE.ConeGeometry(0.05, 0.34, 4), metalLight, 0, -0.18, 0);  // 刀身（朝下）
-  blade.rotation.x = Math.PI; blade.scale.set(1, 1, 0.35);
-  addMesh(staff, new THREE.BoxGeometry(0.012, 0.22, 0.03), metal, 0, -0.16, 0.012);
-  // 刀柄上的小灯（替代 orb）
-  const orb = addMesh(staff, new THREE.SphereGeometry(0.022, 10, 8), blueGlow, 0, 0.11, 0);
-  const orbRing = addMesh(staff, new THREE.TorusGeometry(0.035, 0.007, 6, 16), glowMat(0x39c8ff, 1.0), 0, 0.11, 0);
-  orbRing.rotation.x = Math.PI / 2;
+  // —— 左手匕首（绑定 weapon 骨骼，随左手一起动）——
+  rig.addLocal(new THREE.CylinderGeometry(0.024, 0.028, 0.16, 10), mat(0x1a1c20, { rough: 0.5, metal: 0.3 }), 'weapon', 0, 0.02, 0);
+  rig.addLocal(new THREE.BoxGeometry(0.1, 0.03, 0.035), metal, 'weapon', 0, 0.1, 0);
+  rig.addLocal(new THREE.ConeGeometry(0.05, 0.34, 4), metalLight, 'weapon', 0, -0.18, 0, { rx: Math.PI, scale: [1, 1, 0.35] });
+  rig.addLocal(new THREE.BoxGeometry(0.012, 0.22, 0.03), metal, 'weapon', 0, -0.16, 0.012);
+  rig.addLocal(new THREE.SphereGeometry(0.022, 10, 8), blueGlow, 'orb', 0, 0, 0);
+  rig.addLocal(new THREE.TorusGeometry(0.035, 0.007, 6, 16), glowMat(0x39c8ff, 1.0), 'orbRing', 0, 0, 0);
   const staffLight = new THREE.PointLight(0x39c8ff, 0.5, 2.6, 2);
-  staffLight.position.set(0, 0.11, 0); staff.add(staffLight);
+  staffLight.position.set(0, 0.11, 0);
+  rig.bones.weapon.add(staffLight);
 
-  // —— 胸口微光（替代旧核心）：工牌/终端小光点 ——
-  const core = addMesh(torso, new THREE.BoxGeometry(0.016, 0.016, 0.012), blueGlow, 0.0, 0.05, 0.228);
-  const coreHalo = addMesh(torso, new THREE.TorusGeometry(0.022, 0.004, 6, 18), glowMat(0x39c8ff, 0.5), 0.0, 0.05, 0.228);
+  // —— 胸口工牌微光（绑定 core / coreHalo 骨骼，呼吸脉动）——
+  rig.add(new THREE.BoxGeometry(0.016, 0.016, 0.012), blueGlow, 'core', 0, 1.11, 0.228);
+  rig.add(new THREE.TorusGeometry(0.022, 0.004, 6, 18), glowMat(0x39c8ff, 0.5), 'coreHalo', 0, 1.11, 0.228);
 
-  root.userData.parts = { legL, legR, torso, head, core, coreHalo, capeG, capeInner, staff, orb, orbRing, eyeL, eyeR, staffLight };
-  return root;
+  const built = rig.build('trainer');
+  built.group.userData.rig = { bones: built.bones, skeleton: built.skeleton, meshes: built.meshes, lights: { weaponLight: staffLight }, pieces: built.pieces, verts: built.verts };
+  return built.group;
 }
 
 /* ================================================================
- * 二、建模：同伴怪兽「微光萤」
+ * 二、建模：同伴怪兽 —— 骨骼蒙皮（8 种形态 + 进化态）
+ *    骨架：body → head → (eyeL/eyeR, earL/earR, dome, crown, antennaL/R)
+ *          body → (tail, wingL/R, armL/R, footL/R, fin)
  * ================================================================ */
 function buildMonster(speciesId = 'lumi', opts = {}) {
-  const root = grp(null);
-  root.name = 'pet';
   const sp = speciesId || 'lumi';
   const light = (sp === 'lumi' || sp === 'glint' || sp === 'mirus' || sp === 'solara');
   const evolved = !!opts.evolved;
@@ -295,140 +443,162 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
 
   // —— 体型比例：按种族原型选择 ——
   const SHAPE = {
-    // 圆润小兽（初始形态）
     lumi:  { r: 0.44, sy: 0.92, sz: 0.94, ears: 'leaf',  ear: [0.11, 0.3], tail: 'bulb',    wing: false, fin: false, horn: false, eyes: [0.18, 0.6] },
     umbry: { r: 0.42, sy: 0.9,  sz: 0.92, ears: 'leaf',  ear: [0.1, 0.26],  tail: 'wisp',   wing: false, fin: false, horn: false, eyes: [0.18, 0.6] },
     glint: { r: 0.5,  sy: 0.78, sz: 1.0,  ears: 'point', ear: [0.12, 0.28], tail: 'blade',  wing: false, fin: false, horn: false, eyes: [0.2, 0.62] },
     shade: { r: 0.44, sy: 0.85, sz: 0.92, ears: 'antenna', ear: [0.045, 0.32], tail: 'wisp',  wing: true,  fin: false, horn: false, eyes: [0.17, 0.62] },
     mirus: { r: 0.46, sy: 0.95, sz: 0.9,  ears: 'crystal', ear: [0.1, 0.26], tail: 'shard',  wing: false, fin: true,  horn: true,  eyes: [0.18, 0.62] },
     noctis:{ r: 0.5,  sy: 0.9,  sz: 0.95, ears: 'horn',  ear: [0.12, 0.3], tail: 'spike',  wing: true,  fin: false, horn: true,  eyes: [0.2, 0.6] },
-    solara:{ r: 0.5,  sy: 1.02, sz: 0.9,  ears: 'halo',  ear: [0.1, 0.26], tail: 'feather', wing: true, fin: false, horn: true, eyes: [0.19, 0.64] },
+    solara:{ r: 0.5,  sy: 1.02, sz: 0.9,  ears: 'halo',  ear: [0.1, 0.26], tail: 'feather', wing: true,  fin: false, horn: true,  eyes: [0.19, 0.64] },
     voidmaw:{ r: 0.54, sy: 0.95, sz: 1.0, ears: 'horn',  ear: [0.13, 0.3], tail: 'wisp',   wing: false, fin: true,  horn: true,  eyes: [0.21, 0.62] },
   };
   const sh = SHAPE[sp] || SHAPE.lumi;
   const R = sh.r;
+  const bodyY = 0.52 * (R / 0.44);
+  const rig = SkinRig();
 
-  // 身体：压扁的球（按种族缩放）
-  const body = addMesh(root, new THREE.SphereGeometry(R, 32, 24), bodyMat, 0, 0.52 * (R / 0.44), 0);
-  body.scale.set(1, sh.sy, sh.sz);
-  const bodyY = body.position.y;
+  // 局部点 → 模型空间（用于求耳朵/尾巴/翅膀等部件的旋转支点）
+  const P = (x, y, z, rx, ry, rz, lx, ly, lz, sx = 1, sy = 1, sz = 1) => {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+    return new THREE.Vector3(lx, ly, lz).applyMatrix4(m);
+  };
 
-  // 额头光斑（贴合球面，沿半径方向贴到身体表面）
-  const spots = [];
-  const spotSeed = [ [-0.11, 0.30, 0.40, 0.055], [0.0, 0.36, 0.36, 0.072], [0.12, 0.29, 0.40, 0.048] ];
+  // —— 骨架：body / head ——
+  rig.bone('body', null, 0, bodyY, 0);
+  rig.bone('head', 'body', 0, bodyY + R * 0.3, 0);
+
+  // —— 身体（绑定 body；呼吸/挤压由 body 骨骼缩放驱动）——
+  rig.add(new THREE.SphereGeometry(R, 32, 24), bodyMat, 'body', 0, bodyY, 0, { scale: [1, sh.sy, sh.sz] });
+
+  // —— 额头光斑（跟 head）——
+  const spotSeed = [[-0.11, 0.30, 0.40, 0.055], [0.0, 0.36, 0.36, 0.072], [0.12, 0.29, 0.40, 0.048]];
   for (const [x, y, z, r] of spotSeed) {
-    const d = addMesh(root, new THREE.SphereGeometry(r * (R / 0.44), 14, 10), lightMat, 0, 0, 0);
     const dir = new THREE.Vector3(x, y, z).normalize();
-    d.position.copy(dir).multiplyScalar(R * 0.96);
-    d.position.y += bodyY;
-    d.scale.set(1, 1, 0.5);
-    d.lookAt(d.position.clone().add(dir));
-    spots.push(d);
+    const pos = dir.clone().multiplyScalar(R * 0.96); pos.y += bodyY;
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    const sc = new THREE.Vector3(1, 1, 0.5);
+    const m = new THREE.Matrix4().compose(pos, q, sc);
+    // 光斑朝向：让局部 +z 对准球面法线 dir（等价旧代码 lookAt）
+    rig.addMatrix(new THREE.SphereGeometry(r * (R / 0.44), 14, 10), lightMat, 'head', m);
   }
-  // 头灯：按形态变化（圆顶 / 角 / 光环）
-  let dome;
+
+  // —— 头灯：光环 / 尖角 / 圆顶（跟 head，可单独旋转/缩放）——
+  const domePos = { x: 0, y: bodyY + (sp === 'solara' || sp === 'mirus' ? R * 1.05 : (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw') ? R * 1.05 : R * 1.0), z: sp === 'solara' || sp === 'mirus' ? 0 : (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw' ? 0.02 : 0.05) };
+  rig.bone('dome', 'head', domePos.x, domePos.y, domePos.z);
   if (sp === 'solara' || sp === 'mirus') {
-    // 光环
-    dome = addMesh(root, new THREE.TorusGeometry(R * 0.55, 0.03, 8, 28), lightMat, 0, bodyY + R * 1.05, 0);
-    dome.rotation.x = Math.PI / 2;
+    rig.addLocal(new THREE.TorusGeometry(R * 0.55, 0.03, 8, 28), lightMat, 'dome', 0, 0, 0, { rx: Math.PI / 2 });
   } else if (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw') {
-    // 尖角
-    dome = addMesh(root, new THREE.ConeGeometry(R * 0.16, R * 0.5, 10), lightMat, 0, bodyY + R * 1.05, 0.02);
+    rig.addLocal(new THREE.ConeGeometry(R * 0.16, R * 0.5, 10), lightMat, 'dome', 0, 0, 0);
   } else {
-    dome = addMesh(root, new THREE.CapsuleGeometry(R * 0.1, R * 0.12, 6, 12), lightMat, 0, bodyY + R * 1.0, 0.05);
-    dome.rotation.x = 0.4;
+    rig.addLocal(new THREE.CapsuleGeometry(R * 0.1, R * 0.12, 6, 12), lightMat, 'dome', 0, 0, 0, { rx: 0.4 });
   }
 
-  // 双眼 + 高光 + 腮红
-  const eyes = [];
+  // —— 双眼 + 高光 + 腮红 + 嘴 ——
+  const ex = sh.eyes[0] * (R / 0.44);
+  const ey = bodyY + (sh.eyes[1] - 0.52) * (R / 0.44);
+  rig.bone('eyeL', 'head', ex, ey, R * 0.9);
+  rig.bone('eyeR', 'head', -ex, ey, R * 0.9);
   for (const s of [-1, 1]) {
-    const ex = sh.eyes[0] * (R / 0.44), ey = sh.eyes[1] * (R / 0.44);
-    const e = addMesh(root, new THREE.SphereGeometry(0.075 * (R / 0.44), 16, 12), eyeMat, s * ex, bodyY + (ey - 0.52) * (R / 0.44), R * 0.9);
-    e.scale.set(1, 1.18, 0.55); eyes.push(e);
-    addMesh(root, new THREE.SphereGeometry(0.024 * (R / 0.44), 8, 8), lightMat, s * (ex - 0.02), bodyY + (ey - 0.48) * (R / 0.44), R * 1.03);
-    const ch = addMesh(root, new THREE.SphereGeometry(0.04 * (R / 0.44), 10, 8), cheekMat, s * 0.29 * (R / 0.44), bodyY + (0.5 - 0.52) * (R / 0.44), R * 0.75);
-    ch.scale.set(1, 0.7, 0.5);
+    const eb = s < 0 ? 'eyeR' : 'eyeL';
+    rig.add(new THREE.SphereGeometry(0.075 * (R / 0.44), 16, 12), eyeMat, eb, s * ex, ey, R * 0.9, { scale: [1, 1.18, 0.55] });
+    rig.add(new THREE.SphereGeometry(0.024 * (R / 0.44), 8, 8), lightMat, eb, s * (ex - 0.02), bodyY + (sh.eyes[1] - 0.48) * (R / 0.44), R * 1.03);
+    rig.add(new THREE.SphereGeometry(0.04 * (R / 0.44), 10, 8), cheekMat, 'head', s * 0.29 * (R / 0.44), bodyY + (0.5 - 0.52) * (R / 0.44), R * 0.75, { scale: [1, 0.7, 0.5] });
   }
-  // 嘴：暗系更宽更凶，光系圆润
-  const mouth = addMesh(root, new THREE.SphereGeometry(0.045 * (R / 0.43), 12, 8), eyeMat, 0, bodyY - 0.07 * (R / 0.44), R * 0.95);
-  mouth.scale.set(light ? 1.3 : 1.6, light ? 0.45 : 0.7, 0.4);
+  rig.add(new THREE.SphereGeometry(0.045 * (R / 0.43), 12, 8), eyeMat, 'head', 0, bodyY - 0.07 * (R / 0.44), R * 0.95,
+    { scale: [light ? 1.3 : 1.6, light ? 0.45 : 0.7, 0.4] });
 
-  // —— 耳朵/触角：8 种形态 ——
-  const ears = [];
+  // —— 耳朵/触角：8 种形态，各自有支点，可抖动 ——
   for (const s of [-1, 1]) {
-    let ear;
+    const k = s < 0 ? 'L' : 'R';
+    let piv;
     if (sh.ears === 'leaf') {
-      ear = addMesh(root, new THREE.ConeGeometry(R * 0.25, R * 0.68, 16), bodyMat, s * R * 0.64, bodyY + R * 0.95, 0.06);
-      ear.rotation.z = -s * 0.55; ear.rotation.x = -0.12;
+      piv = P(s * R * 0.64, bodyY + R * 0.95, 0.06, -0.12, 0, -s * 0.55, 0, -R * 0.34, 0);
+      rig.bone('ear' + k, 'head', piv.x, piv.y, piv.z);
+      rig.add(new THREE.ConeGeometry(R * 0.25, R * 0.68, 16), bodyMat, 'ear' + k, s * R * 0.64, bodyY + R * 0.95, 0.06, { rx: -0.12, rz: -s * 0.55 });
     } else if (sh.ears === 'point') {
-      ear = addMesh(root, new THREE.ConeGeometry(R * 0.2, R * 0.75, 8), bodyMat, s * R * 0.6, bodyY + R * 0.9, 0.02);
-      ear.rotation.z = -s * 0.3;
+      piv = P(s * R * 0.6, bodyY + R * 0.9, 0.02, 0, 0, -s * 0.3, 0, -R * 0.375, 0);
+      rig.bone('ear' + k, 'head', piv.x, piv.y, piv.z);
+      rig.add(new THREE.ConeGeometry(R * 0.2, R * 0.75, 8), bodyMat, 'ear' + k, s * R * 0.6, bodyY + R * 0.9, 0.02, { rz: -s * 0.3 });
     } else if (sh.ears === 'antenna') {
-      ear = addMesh(root, new THREE.CylinderGeometry(R * 0.05, R * 0.04, R * 0.9, 6), bodyMat, s * R * 0.42, bodyY + R * 1.1, 0);
-      ear.rotation.z = -s * 0.35;
-      addMesh(ear, new THREE.SphereGeometry(R * 0.09, 10, 8), lightMat, 0, R * 0.45, 0);
+      piv = P(s * R * 0.42, bodyY + R * 1.1, 0, 0, 0, -s * 0.35, 0, -R * 0.45, 0);
+      rig.bone('ear' + k, 'head', piv.x, piv.y, piv.z);
+      rig.add(new THREE.CylinderGeometry(R * 0.05, R * 0.04, R * 0.9, 6), bodyMat, 'ear' + k, s * R * 0.42, bodyY + R * 1.1, 0, { rz: -s * 0.35 });
+      const tip = P(s * R * 0.42, bodyY + R * 1.1, 0, 0, 0, -s * 0.35, 0, R * 0.45, 0);
+      rig.add(new THREE.SphereGeometry(R * 0.09, 10, 8), lightMat, 'ear' + k, tip.x, tip.y, tip.z);
     } else if (sh.ears === 'crystal') {
-      ear = addMesh(root, new THREE.OctahedronGeometry(R * 0.2, 0), lightMat, s * R * 0.55, bodyY + R * 0.95, 0.02);
-      ear.scale.set(0.7, 1.8, 0.5); ear.rotation.z = -s * 0.45;
+      rig.bone('ear' + k, 'head', s * R * 0.55, bodyY + R * 0.95, 0.02);
+      rig.add(new THREE.OctahedronGeometry(R * 0.2, 0), lightMat, 'ear' + k, s * R * 0.55, bodyY + R * 0.95, 0.02, { scale: [0.7, 1.8, 0.5], rz: -s * 0.45 });
     } else if (sh.ears === 'horn') {
-      ear = addMesh(root, new THREE.ConeGeometry(R * 0.12, R * 0.7, 8), bodyMat, s * R * 0.42, bodyY + R * 1.05, -0.05);
-      ear.rotation.z = -s * 0.5; ear.rotation.x = -0.25;
-    } else { // halo（圣灵：两侧光羽）
-      ear = addMesh(root, new THREE.ConeGeometry(R * 0.13, R * 0.6, 8), lightMat, s * R * 0.6, bodyY + R * 0.85, 0);
-      ear.rotation.z = -s * 0.9;
+      piv = P(s * R * 0.42, bodyY + R * 1.05, -0.05, -0.25, 0, -s * 0.5, 0, -R * 0.35, 0);
+      rig.bone('ear' + k, 'head', piv.x, piv.y, piv.z);
+      rig.add(new THREE.ConeGeometry(R * 0.12, R * 0.7, 8), bodyMat, 'ear' + k, s * R * 0.42, bodyY + R * 1.05, -0.05, { rx: -0.25, rz: -s * 0.5 });
+    } else {
+      piv = P(s * R * 0.6, bodyY + R * 0.85, 0, 0, 0, -s * 0.9, 0, -R * 0.3, 0);
+      rig.bone('ear' + k, 'head', piv.x, piv.y, piv.z);
+      rig.add(new THREE.ConeGeometry(R * 0.13, R * 0.6, 8), lightMat, 'ear' + k, s * R * 0.6, bodyY + R * 0.85, 0, { rz: -s * 0.9 });
     }
-    ears.push(ear);
-    if (sp === 'lumi' || sp === 'umbry') addMesh(root, new THREE.SphereGeometry(0.035 * (R / 0.44), 10, 8), lightMat, s * 0.36 * (R / 0.44), bodyY + 0.56 * (R / 0.44), 0.04);
+    if (sp === 'lumi' || sp === 'umbry') rig.add(new THREE.SphereGeometry(0.035 * (R / 0.44), 10, 8), lightMat, 'head', s * 0.36 * (R / 0.44), bodyY + 0.56 * (R / 0.44), 0.04);
   }
 
-  // —— 短手短脚（犬类/圣灵有爪，其它圆手） ——
+  // —— 短手短脚（支点在肩/脚心）——
   for (const s of [-1, 1]) {
-    const arm = addMesh(root, new THREE.CapsuleGeometry(R * 0.19, R * 0.22, 4, 12), bodyMat, s * R * 1.02, bodyY - 0.06 * (R / 0.44), R * 0.26);
-    arm.rotation.z = s * 0.85;
-    const foot = addMesh(root, new THREE.SphereGeometry(R * 0.25, 14, 10), bodyMat, s * R * 0.5, 0.16 * (R / 0.44), R * 0.32);
-    foot.scale.set(1, 0.7, 1.2);
+    const k = s < 0 ? 'L' : 'R';
+    const ap = P(s * R * 1.02, bodyY - 0.06 * (R / 0.44), R * 0.26, 0, 0, s * 0.85, 0, R * 0.3, 0);
+    rig.bone('arm' + k, 'body', ap.x, ap.y, ap.z);
+    rig.add(new THREE.CapsuleGeometry(R * 0.19, R * 0.22, 4, 12), bodyMat, 'arm' + k, s * R * 1.02, bodyY - 0.06 * (R / 0.44), R * 0.26, { rz: s * 0.85 });
+    rig.bone('foot' + k, 'body', s * R * 0.5, 0.16 * (R / 0.44), R * 0.32);
+    rig.add(new THREE.SphereGeometry(R * 0.25, 14, 10), bodyMat, 'foot' + k, s * R * 0.5, 0.16 * (R / 0.44), R * 0.32, { scale: [1, 0.7, 1.2] });
   }
 
-  // —— 尾巴：按种族变化 ——
-  let tail = null;
+  // —— 尾巴：支点在尾根（apex 朝身体），可摇摆 ——
+  let tailPiv;
   if (sh.tail === 'bulb') {
-    tail = addMesh(root, new THREE.ConeGeometry(0.07, 0.26, 12), bodyMat, 0, bodyY - 0.12, -R * 1.0);
-    tail.rotation.x = 1.15;
-    addMesh(root, new THREE.SphereGeometry(0.065, 14, 10), glowMat(0xffe98a, 2.8), 0, bodyY - 0.02, -R * 1.3);
+    tailPiv = P(0, bodyY - 0.12, -R * 1.0, 1.15, 0, 0, 0, 0.13, 0);
+    rig.bone('tail', 'body', tailPiv.x, tailPiv.y, tailPiv.z);
+    rig.add(new THREE.ConeGeometry(0.07, 0.26, 12), bodyMat, 'tail', 0, bodyY - 0.12, -R * 1.0, { rx: 1.15 });
+    rig.add(new THREE.SphereGeometry(0.065, 14, 10), glowMat(0xffe98a, 2.8), 'tail', 0, bodyY - 0.02, -R * 1.3);
   } else if (sh.tail === 'blade') {
-    tail = addMesh(root, new THREE.ConeGeometry(0.08, 0.5, 6), bodyMat, 0, bodyY + 0.1, -R * 1.05);
-    tail.rotation.x = 0.9;
-    addMesh(tail, new THREE.ConeGeometry(0.05, 0.2, 6), lightMat, 0, 0.3, 0);
+    tailPiv = P(0, bodyY + 0.1, -R * 1.05, 0.9, 0, 0, 0, 0.25, 0);
+    rig.bone('tail', 'body', tailPiv.x, tailPiv.y, tailPiv.z);
+    rig.add(new THREE.ConeGeometry(0.08, 0.5, 6), bodyMat, 'tail', 0, bodyY + 0.1, -R * 1.05, { rx: 0.9 });
+    const bt = P(0, bodyY + 0.1, -R * 1.05, 0.9, 0, 0, 0, 0.3, 0);
+    rig.add(new THREE.ConeGeometry(0.05, 0.2, 6), lightMat, 'tail', bt.x, bt.y, bt.z, { rx: 0.9 });
   } else if (sh.tail === 'shard') {
-    tail = addMesh(root, new THREE.OctahedronGeometry(0.1, 0), lightMat, 0, bodyY, -R * 1.1);
-    tail.scale.set(0.8, 2.0, 0.8);
+    rig.bone('tail', 'body', 0, bodyY, -R * 1.1);
+    rig.add(new THREE.OctahedronGeometry(0.1, 0), lightMat, 'tail', 0, bodyY, -R * 1.1, { scale: [0.8, 2.0, 0.8] });
   } else if (sh.tail === 'spike') {
-    tail = addMesh(root, new THREE.ConeGeometry(0.1, 0.55, 5), bodyMat, 0, bodyY + 0.05, -R * 1.05);
-    tail.rotation.x = 1.0;
-    addMesh(tail, new THREE.ConeGeometry(0.05, 0.2, 5), lightMat, 0, 0.3, 0);
+    tailPiv = P(0, bodyY + 0.05, -R * 1.05, 1.0, 0, 0, 0, 0.275, 0);
+    rig.bone('tail', 'body', tailPiv.x, tailPiv.y, tailPiv.z);
+    rig.add(new THREE.ConeGeometry(0.1, 0.55, 5), bodyMat, 'tail', 0, bodyY + 0.05, -R * 1.05, { rx: 1.0 });
+    const st = P(0, bodyY + 0.05, -R * 1.05, 1.0, 0, 0, 0, 0.3, 0);
+    rig.add(new THREE.ConeGeometry(0.05, 0.2, 5), lightMat, 'tail', st.x, st.y, st.z, { rx: 1.0 });
   } else if (sh.tail === 'feather') {
-    tail = addMesh(root, new THREE.ConeGeometry(0.09, 0.6, 6), lightMat, 0, bodyY + 0.1, -R * 1.05);
-    tail.rotation.x = 0.8; tail.scale.set(1, 1, 0.4);
-  } else { // wisp 飘尾
-    tail = addMesh(root, new THREE.ConeGeometry(0.08, 0.4, 8), bodyMat, 0, bodyY - 0.05, -R * 1.05);
-    tail.rotation.x = 1.15;
-    addMesh(root, new THREE.SphereGeometry(0.05, 10, 8), lightMat, 0, bodyY + 0.12, -R * 1.35);
+    tailPiv = P(0, bodyY + 0.1, -R * 1.05, 0.8, 0, 0, 0, 0.3, 0);
+    rig.bone('tail', 'body', tailPiv.x, tailPiv.y, tailPiv.z);
+    rig.add(new THREE.ConeGeometry(0.09, 0.6, 6), lightMat, 'tail', 0, bodyY + 0.1, -R * 1.05, { rx: 0.8, scale: [1, 1, 0.4] });
+  } else {
+    tailPiv = P(0, bodyY - 0.05, -R * 1.05, 1.15, 0, 0, 0, 0.2, 0);
+    rig.bone('tail', 'body', tailPiv.x, tailPiv.y, tailPiv.z);
+    rig.add(new THREE.ConeGeometry(0.08, 0.4, 8), bodyMat, 'tail', 0, bodyY - 0.05, -R * 1.05, { rx: 1.15 });
+    rig.add(new THREE.SphereGeometry(0.05, 10, 8), lightMat, 'tail', 0, bodyY + 0.12, -R * 1.35);
   }
 
-  // —— 翅膀（影蛾/渊夜兽/辉耀圣灵）：半透明发光薄翼 ——
+  // —— 翅膀（影蛾/渊夜兽/辉耀圣灵）：半透明发光薄翼，支点在翼根 ——
   if (sh.wing) {
     const wingMat = mat(p.light, { rough: 0.4, metal: 0.1, emissive: p.light, ei: 1.4, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
-      const w = addMesh(root, new THREE.CircleGeometry(R * 0.72, 3), wingMat, s * R * 1.15, bodyY + R * 0.35, -R * 0.45);
-      w.rotation.y = s * (Math.PI / 2 - 0.25); w.scale.set(1, 0.62, 1);
-      w.userData.wing = true;
+      const k = s < 0 ? 'L' : 'R';
+      const wp = P(s * R * 1.15, bodyY + R * 0.35, -R * 0.45, 0, s * (Math.PI / 2 - 0.25), 0, -R * 0.72, 0, 0);
+      rig.bone('wing' + k, 'body', wp.x, wp.y, wp.z);
+      rig.add(new THREE.CircleGeometry(R * 0.72, 3), wingMat, 'wing' + k, s * R * 1.15, bodyY + R * 0.35, -R * 0.45, { ry: s * (Math.PI / 2 - 0.25), scale: [1, 0.62, 1] });
     }
   }
   // —— 背鳍（尘镜灵/虚渊巨口）：一排发光晶刺 ——
   if (sh.fin) {
+    rig.bone('fin', 'body', 0, bodyY + R * 0.6, -R * 0.3);
     for (let i = 0; i < 4; i++) {
-      const f = addMesh(root, new THREE.ConeGeometry(R * 0.14, R * 0.5, 5), light ? lightMat : bodyMat, 0, bodyY + R * (0.9 - i * 0.12), -R * (0.1 + i * 0.22));
-      f.rotation.x = -0.3;
+      rig.add(new THREE.ConeGeometry(R * 0.14, R * 0.5, 5), light ? lightMat : bodyMat, 'fin', 0, bodyY + R * (0.9 - i * 0.12), -R * (0.1 + i * 0.22), { rx: -0.3 });
     }
   }
 
@@ -436,46 +606,53 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
   if (sp === 'lumi') {
     const fire = glowMat(0xffe27a, 3.0);
     for (const s of [-1, 1]) {
-      const ant = addMesh(root, new THREE.CylinderGeometry(0.018, 0.014, 0.34, 6), bodyMat, s * 0.2, bodyY + R * 1.28, 0.08);
-      ant.rotation.z = -s * 0.32; ant.rotation.x = -0.2;
-      addMesh(ant, new THREE.SphereGeometry(0.06, 12, 10), fire, 0, 0.2, 0);
+      const k = s < 0 ? 'L' : 'R';
+      const ap = P(s * 0.2, bodyY + R * 1.28, 0.08, -0.2, 0, -s * 0.32, 0, -0.17, 0);
+      rig.bone('antenna' + k, 'head', ap.x, ap.y, ap.z);
+      rig.add(new THREE.CylinderGeometry(0.018, 0.014, 0.34, 6), bodyMat, 'antenna' + k, s * 0.2, bodyY + R * 1.28, 0.08, { rx: -0.2, rz: -s * 0.32 });
+      const at = P(s * 0.2, bodyY + R * 1.28, 0.08, -0.2, 0, -s * 0.32, 0, 0.2, 0);
+      rig.add(new THREE.SphereGeometry(0.06, 12, 10), fire, 'antenna' + k, at.x, at.y, at.z);
     }
     const wingMat2 = mat(0xfff0b8, { rough: 0.4, metal: 0.05, emissive: 0xffd670, ei: 1.5, transparent: true, opacity: 0.5, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
-      const w = addMesh(root, new THREE.CircleGeometry(R * 0.55, 4), wingMat2, s * R * 1.0, bodyY + R * 0.5, -R * 0.4);
-      w.rotation.y = s * (Math.PI / 2 - 0.35); w.scale.set(1, 0.6, 1);
+      const k = s < 0 ? 'L' : 'R';
+      const wp = P(s * R * 1.0, bodyY + R * 0.5, -R * 0.4, 0, s * (Math.PI / 2 - 0.35), 0, -R * 0.55, 0, 0);
+      rig.bone('wing' + k, 'body', wp.x, wp.y, wp.z);
+      rig.add(new THREE.CircleGeometry(R * 0.55, 4), wingMat2, 'wing' + k, s * R * 1.0, bodyY + R * 0.5, -R * 0.4, { ry: s * (Math.PI / 2 - 0.35), scale: [1, 0.6, 1] });
     }
-    // 腹部发光节（三点）
     for (let i = 0; i < 3; i++) {
-      const seg = addMesh(root, new THREE.SphereGeometry(0.055, 12, 10), fire, 0, bodyY - R * 0.42 + i * 0.02, -R * (0.86 - i * 0.2));
-      seg.scale.set(1.1 - i * 0.2, 0.8, 0.7);
+      rig.add(new THREE.SphereGeometry(0.055, 12, 10), fire, 'body', 0, bodyY - R * 0.42 + i * 0.02, -R * (0.86 - i * 0.2), { scale: [1.1 - i * 0.2, 0.8, 0.7] });
     }
   }
 
-  // —— 点光（照亮地面光色） ——
+  // —— 点光（照亮地面光色，挂在 body 骨骼上随呼吸移动）——
   const glow = new THREE.PointLight(light ? 0xffc670 : 0x8f6fff, 1.3, 4.5, 2);
-  glow.position.set(0, 0.25, 0.3); root.add(glow);
+  glow.position.set(0, 0.25 - bodyY, 0.3);
+  rig.bones.body.add(glow);
 
-  // —— 进化形态：星冠光环（保留旧行为） ——
+  // —— 进化形态：星冠光环（绑定 crown 骨骼，可缓慢旋转）——
   if (evolved) {
+    rig.bone('crown', 'head', 0, bodyY + R * 1.35, 0);
     const haloMat = glowMat(p.light, 2.2, { transparent: true, opacity: 0.85 });
-    const halo = addMesh(root, new THREE.TorusGeometry(R * 0.78, 0.022, 8, 30), haloMat, 0, bodyY + R * 1.35, 0);
-    halo.rotation.x = Math.PI / 2;
+    rig.addLocal(new THREE.TorusGeometry(R * 0.78, 0.022, 8, 30), haloMat, 'crown', 0, 0, 0, { rx: Math.PI / 2 });
     for (let i = 0; i < 6; i++) {
       const a = i / 6 * Math.PI * 2;
-      const ray = addMesh(root, new THREE.ConeGeometry(R * 0.05, R * 0.28, 4), haloMat, Math.cos(a) * R * 0.78, bodyY + R * 1.35, Math.sin(a) * R * 0.78);
-      ray.rotation.z = -Math.cos(a) * 0.9; ray.rotation.x = Math.sin(a) * 0.9;
+      rig.addLocal(new THREE.ConeGeometry(R * 0.05, R * 0.28, 4), haloMat, 'crown', Math.cos(a) * R * 0.78, 0, Math.sin(a) * R * 0.78, { rz: -Math.cos(a) * 0.9, rx: Math.sin(a) * 0.9 });
     }
-    // 皇冠小尖
     for (let i = 0; i < 3; i++) {
-      const cr = addMesh(root, new THREE.ConeGeometry(R * 0.1, R * 0.24, 4), haloMat, (i - 1) * R * 0.26, bodyY + R * 1.24, R * 0.12);
+      rig.addLocal(new THREE.ConeGeometry(R * 0.1, R * 0.24, 4), haloMat, 'crown', (i - 1) * R * 0.26, -R * 0.11, R * 0.12);
     }
   }
 
-  root.userData.parts = { body, ears, eyes, spots, tail, glow, dome, mouth };
-  root.userData.species = sp;
-  root.userData.evolved = evolved;
-  return root;
+  const built = rig.build('pet');
+  built.group.userData.rig = {
+    bones: built.bones, skeleton: built.skeleton, meshes: built.meshes,
+    lights: { glow }, mats: { light: lightMat, body: bodyMat }, bodyY, species: sp, evolved,
+    pieces: built.pieces, verts: built.verts,
+  };
+  built.group.userData.species = sp;
+  built.group.userData.evolved = evolved;
+  return built.group;
 }
 
 /* ================================================================
@@ -558,11 +735,20 @@ function buildMap(theme, key) {
   addMesh(gate, new THREE.BoxGeometry(0.4, 0.3, 0.5), metal, -1.3, 0.15, 0);
   addMesh(gate, new THREE.BoxGeometry(0.4, 0.3, 0.5), metal, 1.3, 0.15, 0);
   const portalMat = new THREE.MeshBasicMaterial({ color: theme.portal, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
-  const portalDisc = addMesh(gate, new THREE.CircleGeometry(1.12, 44), portalMat, 0, 1.3, -0.06);
   const portalMat2 = new THREE.MeshBasicMaterial({ color: theme.portal, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
-  const portalDisc2 = addMesh(gate, new THREE.RingGeometry(0.62, 1.06, 44), portalMat2, 0, 1.3, -0.04);
-  const portalRing = addMesh(gate, new THREE.TorusGeometry(0.92, 0.012, 6, 56), glowMat(theme.portal, 1.5), 0, 1.3, 0.0);
-  const portalRing2 = addMesh(gate, new THREE.TorusGeometry(0.46, 0.01, 6, 44), neon, 0, 1.3, 0.04);
+  // 传送门光盘/光环：骨骼蒙皮（disc / disc2 / ring / ring2 四根骨骼各自旋转）
+  const portalRig = SkinRig();
+  portalRig.bone('disc', null, 0, 1.3, -0.06);
+  portalRig.bone('disc2', null, 0, 1.3, -0.04);
+  portalRig.bone('ring', null, 0, 1.3, 0.0);
+  portalRig.bone('ring2', null, 0, 1.3, 0.04);
+  portalRig.addLocal(new THREE.CircleGeometry(1.12, 44), portalMat, 'disc');
+  portalRig.addLocal(new THREE.RingGeometry(0.62, 1.06, 44), portalMat2, 'disc2');
+  portalRig.addLocal(new THREE.TorusGeometry(0.92, 0.012, 6, 56), glowMat(theme.portal, 1.5), 'ring');
+  portalRig.addLocal(new THREE.TorusGeometry(0.46, 0.01, 6, 44), neon, 'ring2');
+  const portalBuilt = portalRig.build('portal');
+  gate.add(portalBuilt.group);
+  const portalDisc = portalBuilt.bones.disc, portalDisc2 = portalBuilt.bones.disc2, portalRing = portalBuilt.bones.ring, portalRing2 = portalBuilt.bones.ring2;
   addMesh(gate, new THREE.SphereGeometry(0.09, 14, 12), glowMat(theme.portal, 2.2), 0, 2.46, 0.04);
   const gateLight = new THREE.PointLight(theme.portal, 0.9, 7, 2);
   gateLight.position.set(0, 1.5, 0.6); gate.add(gateLight);
@@ -572,42 +758,68 @@ function buildMap(theme, key) {
   // —— 中央装置：能量核心（地台上，可绕行） ——
   const corePlinth = grp(root, 0, 0, 1.0);
   addMesh(corePlinth, new THREE.CylinderGeometry(0.5, 0.58, 0.10, 24), metalDark, 0, 0.05, 0);
-  const coreOrb = addMesh(corePlinth, new THREE.IcosahedronGeometry(0.22, 1), glowMat(theme.accent, 2.0), 0, 0.42, 0);
-  const coreCage = addMesh(corePlinth, new THREE.TorusGeometry(0.33, 0.015, 6, 28), neon2, 0, 0.42, 0);
-  coreCage.rotation.x = Math.PI / 2;
-  const coreCage2 = addMesh(corePlinth, new THREE.TorusGeometry(0.33, 0.012, 6, 28), neon, 0, 0.42, 0);
-  coreCage2.rotation.y = Math.PI / 2;
+  // 能量核心：骨骼蒙皮（orb 球体浮动旋转 / cage、cage2 两条骨架环绕）
+  const coreRig = SkinRig();
+  coreRig.bone('orb', null, 0, 0.42, 0);
+  coreRig.bone('cage', null, 0, 0.42, 0, Math.PI / 2, 0, 0);
+  coreRig.bone('cage2', null, 0, 0.42, 0, 0, Math.PI / 2, 0);
+  coreRig.addLocal(new THREE.IcosahedronGeometry(0.22, 1), glowMat(theme.accent, 2.0), 'orb');
+  coreRig.addLocal(new THREE.TorusGeometry(0.33, 0.015, 6, 28), neon2, 'cage');
+  coreRig.addLocal(new THREE.TorusGeometry(0.33, 0.012, 6, 28), neon, 'cage2');
+  const coreBuilt = coreRig.build('core');
+  corePlinth.add(coreBuilt.group);
+  const coreOrb = coreBuilt.bones.orb, coreCage = coreBuilt.bones.cage, coreCage2 = coreBuilt.bones.cage2;
   const coreLight = new THREE.PointLight(theme.accent, 0.8, 5, 2);
-  coreLight.position.set(0, 0.6, 0); corePlinth.add(coreLight);
+  coreLight.position.set(0, 0.18, 0); coreBuilt.bones.orb.add(coreLight);   // 随核心球一起浮动
 
   // —— 立柱：四角 + 两侧中点（带霓虹灯带和顶灯） ——
   const pillars = [];
   const pillarSpots = [[-5.6, 3.6], [5.6, 3.6], [-5.9, -2.6], [5.9, -2.6]];
-  for (const [px, pz] of pillarSpots) {
-    const p = grp(root, px, 0, pz);
-    addMesh(p, new THREE.CylinderGeometry(0.34, 0.42, 0.3, 12), metalDark, 0, 0.15, 0);
-    addMesh(p, new THREE.CylinderGeometry(0.24, 0.28, 2.6, 12), metal, 0, 1.6, 0);
-    const band = addMesh(p, new THREE.TorusGeometry(0.28, 0.035, 8, 24), neon, 0, 0.95, 0);
-    band.rotation.x = Math.PI / 2;
-    addMesh(p, new THREE.TorusGeometry(0.27, 0.025, 8, 24), neon2, 0, 1.95, 0).rotation.x = Math.PI / 2;
-    addMesh(p, new THREE.CylinderGeometry(0.34, 0.32, 0.14, 12), metalDark, 0, 2.97, 0);
-    const lamp = addMesh(p, new THREE.SphereGeometry(0.14, 16, 12), glowMat(theme.accent, 1.5), 0, 3.14, 0);
-    addMesh(p, new THREE.BoxGeometry(0.05, 1.8, 0.05), neon2, 0.26, 1.55, 0.02);
-    const pl = new THREE.PointLight(theme.accent, 0.5, 5, 2);
-    pl.position.set(0, 3.0, 0.2); p.add(pl);
-    pillars.push({ g: p, lamp, pl, band });
+  // 立柱：骨骼蒙皮（整组共用一套骨架：每根立柱 band / lamp 两根骨骼，柱身绑在 rigRoot 上）
+  {
+    const pr = SkinRig();
+    const lampGlow = glowMat(theme.accent, 1.5);
+    pillarSpots.forEach(([px, pz], i) => {
+      pr.bone('band' + i, null, px, 0.95, pz, Math.PI / 2, 0, 0);
+      pr.bone('lamp' + i, null, px, 3.14, pz);
+      pr.add(new THREE.CylinderGeometry(0.34, 0.42, 0.3, 12), metalDark, 'rigRoot', px, 0.15, pz);
+      pr.add(new THREE.CylinderGeometry(0.24, 0.28, 2.6, 12), metal, 'rigRoot', px, 1.6, pz);
+      pr.add(new THREE.TorusGeometry(0.28, 0.035, 8, 24), neon, 'band' + i, px, 0.95, pz, { rx: Math.PI / 2 });
+      pr.add(new THREE.TorusGeometry(0.27, 0.025, 8, 24), neon2, 'rigRoot', px, 1.95, pz, { rx: Math.PI / 2 });
+      pr.add(new THREE.CylinderGeometry(0.34, 0.32, 0.14, 12), metalDark, 'rigRoot', px, 2.97, pz);
+      pr.add(new THREE.SphereGeometry(0.14, 16, 12), lampGlow, 'lamp' + i, px, 3.14, pz);
+      pr.add(new THREE.BoxGeometry(0.05, 1.8, 0.05), neon2, 'rigRoot', px + 0.26, 1.55, pz + 0.02);
+    });
+    const pbuilt = pr.build('pillars');
+    root.add(pbuilt.group);
+    pillarSpots.forEach(([px, pz], i) => {
+      const pl = new THREE.PointLight(theme.accent, 0.5, 5, 2);
+      pl.position.set(px, 3.0, pz + 0.2);
+      root.add(pl);
+      pillars.push({ g: pbuilt.group, lamp: pbuilt.bones['lamp' + i], pl, band: pbuilt.bones['band' + i] });
+    });
   }
 
   // —— 悬浮广告牌（东/西墙上） ——
   const billboards = [];
-  for (const s of [-1, 1]) {
-    const b = grp(root, s * 6.95, 2.5, -1.0);
-    b.rotation.y = s * -0.42;
-    addMesh(b, new THREE.BoxGeometry(1.5, 0.95, 0.07), metalDark, 0, 0, 0);
-    const face = addMesh(b, new THREE.BoxGeometry(1.32, 0.78, 0.02), screen, 0, 0, 0.05);
-    for (let k = 0; k < 3; k++) addMesh(b, new THREE.BoxGeometry(0.62 - k * 0.14, 0.05, 0.01), glowMat(theme.accent, 1.5), -0.28 + k * 0.05, 0.22 - k * 0.2, 0.065);
-    addMesh(b, new THREE.CylinderGeometry(0.03, 0.03, 1.2, 6), metal, 0, 1.0, -0.05);
-    billboards.push({ g: b, face, baseY: 2.5 });
+  // 悬浮广告牌：骨骼蒙皮（每块一块 board 骨骼，上下浮动）
+  {
+    const br = SkinRig();
+    const barGlow = glowMat(theme.accent, 1.5);
+    for (const s of [-1, 1]) {
+      const k = s < 0 ? 'L' : 'R';
+      br.bone('board' + k, null, s * 6.95, 2.5, -1.0, 0, s * -0.42, 0);
+      br.addLocal(new THREE.BoxGeometry(1.5, 0.95, 0.07), metalDark, 'board' + k, 0, 0, 0);
+      br.addLocal(new THREE.BoxGeometry(1.32, 0.78, 0.02), screen, 'board' + k, 0, 0, 0.05);
+      for (let j = 0; j < 3; j++) br.addLocal(new THREE.BoxGeometry(0.62 - j * 0.14, 0.05, 0.01), barGlow, 'board' + k, -0.28 + j * 0.05, 0.22 - j * 0.2, 0.065);
+      br.addLocal(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 6), metal, 'board' + k, 0, 1.0, -0.05);
+    }
+    const bbuilt = br.build('billboards');
+    root.add(bbuilt.group);
+    for (const s of [-1, 1]) {
+      const k = s < 0 ? 'L' : 'R';
+      billboards.push({ g: bbuilt.group, bone: bbuilt.bones['board' + k], baseY: 2.5 });
+    }
   }
 
   // —— 管线：贴墙走线 + 地面接箍 ——
@@ -630,11 +842,16 @@ function buildMap(theme, key) {
   // —— 悬浮水晶（空中，位于可行走区上方） ——
   const crystals = [];
   const crystalSpots = [[-4.4, 2.5, 1.2, 0.22], [4.6, 2.8, 0.4, 0.2], [-2.4, 3.0, -2.6, 0.16], [2.8, 3.2, -2.8, 0.18], [0.2, 3.3, 2.2, 0.18], [-3.6, 2.2, -0.6, 0.13]];
-  for (const [x, y, z, r] of crystalSpots) {
-    const c = addMesh(root, new THREE.OctahedronGeometry(r, 0), crystal, x, y, z);
-    c.scale.set(1, 1.75, 1);
-    c.rotation.set(0.3, 0.5, 0.2);
-    crystals.push({ m: c, baseY: y, baseRot: c.rotation.clone(), r });
+  // 骨骼蒙皮：6 根 crystal 骨骼，各自浮动/自转
+  {
+    const cr = SkinRig();
+    crystalSpots.forEach(([x, y, z, r], i) => {
+      cr.bone('crystal' + i, null, x, y, z, 0.3, 0.5, 0.2);
+      cr.addLocal(new THREE.OctahedronGeometry(r, 0), crystal, 'crystal' + i, 0, 0, 0, { scale: [1, 1.75, 1] });
+    });
+    const cbuilt = cr.build('crystals');
+    root.add(cbuilt.group);
+    crystalSpots.forEach(([x, y, z, r], i) => crystals.push({ m: cbuilt.bones['crystal' + i], baseY: y, baseRot: { x: 0.3, y: 0.5, z: 0.2 }, r }));
   }
 
   // —— 区域主题道具（贴着墙根摆放，不挡路） ——
@@ -652,7 +869,14 @@ function buildMap(theme, key) {
   addMesh(tank, new THREE.CylinderGeometry(0.35, 0.35, 1.1, 20), mat(0x2b4a63, { rough: 0.3, metal: 0.8 }), 0, 0.75, 0);
   addMesh(tank, new THREE.SphereGeometry(0.35, 20, 12), mat(0x2b4a63, { rough: 0.3, metal: 0.8 }), 0, 1.3, 0).scale.set(1, 0.6, 1);
   addMesh(tank, new THREE.SphereGeometry(0.35, 20, 12), mat(0x2b4a63, { rough: 0.3, metal: 0.8 }), 0, 0.2, 0).scale.set(1, 0.6, 1);
-  const liquid = addMesh(tank, new THREE.CylinderGeometry(0.23, 0.23, 0.8, 18), glowMat(theme.accent2, 1.0, { transparent: true, opacity: 0.55 }), 0, 0.75, 0);
+  // 冷却液：骨骼蒙皮（liquid 骨骼上下起伏 + 材质透明度呼吸）
+  const liquidMat = glowMat(theme.accent2, 1.0, { transparent: true, opacity: 0.55 });
+  const liquidRig = SkinRig();
+  liquidRig.bone('liquid', null, 0, 0.75, 0);
+  liquidRig.addLocal(new THREE.CylinderGeometry(0.23, 0.23, 0.8, 18), liquidMat, 'liquid');
+  const liquidBuilt = liquidRig.build('liquid');
+  tank.add(liquidBuilt.group);
+  const liquid = liquidBuilt.bones.liquid;
   addMesh(tank, new THREE.TorusGeometry(0.36, 0.025, 6, 24), neon, 0, 1.05, 0).rotation.x = Math.PI / 2;
   addMesh(tank, new THREE.TorusGeometry(0.36, 0.025, 6, 24), neon, 0, 0.45, 0).rotation.x = Math.PI / 2;
   props.push(tank);
@@ -670,6 +894,7 @@ function buildMap(theme, key) {
   props.push(vent);
 
   // —— 三区环境差异化：B-02 冷却管道 + 蒸汽；B-03 裂隙浮石；B-01 暖灯招牌 ——
+  const steam = [], rocks = [];
   if (key === 'B-02') {
     // 一面冷却主管：粗管 + 阀门 + 冷凝滴
     const pipeRoot = grp(root, -6.2, 0, 0.6);
@@ -678,22 +903,33 @@ function buildMap(theme, key) {
     for (const zz of [-1.1, 0, 1.1]) addMesh(pipeRoot, new THREE.TorusGeometry(0.24, 0.03, 6, 18), neon, 0, 1.6, zz).rotation.x = Math.PI / 2;
     props.push(pipeRoot);
     // 蒸汽：几块柔光半透明球缓缓上升
+    // 骨骼蒙皮：3 根 steam 骨骼缓缓上升，骨骼缩放淡出
     const steamMat = mat(0xcfe8f5, { rough: 0.5, metal: 0.0, emissive: 0x9fd3dc, ei: 0.6, transparent: true, opacity: 0.22 });
+    const sr = SkinRig();
     for (let i = 0; i < 3; i++) {
-      const st = addMesh(root, new THREE.SphereGeometry(0.26 + i * 0.06, 12, 10), steamMat, -5.9 + i * 0.2, 1.2 + i * 0.35, 4.1 - i * 0.12);
-      props.push(st);
+      sr.bone('steam' + i, null, -5.9 + i * 0.2, 1.2 + i * 0.35, 4.1 - i * 0.12);
+      sr.addLocal(new THREE.SphereGeometry(0.26 + i * 0.06, 12, 10), steamMat, 'steam' + i);
     }
+    const sbuilt = sr.build('steam');
+    root.add(sbuilt.group);
+    for (let i = 0; i < 3; i++) steam.push({ bone: sbuilt.bones['steam' + i], baseX: -5.9 + i * 0.2, baseZ: 4.1 - i * 0.12 });
   } else if (key === 'B-03') {
     // 裂隙浮石：几块悬浮的暗紫石块，呼吸般上下浮动
+    // 骨骼蒙皮：每块浮石 rock → ring 两骨骼链（浮石上下浮动/自转，光环跟随并摆动）
     const rockMat = mat(0x3a2e5e, { rough: 0.8, metal: 0.2, emissive: 0x2a1e48, ei: 0.6 });
+    const rockGlow = glowMat(theme.accent, 1.6);
+    const rr = SkinRig();
     for (let i = 0; i < 5; i++) {
-      const a = i / 5 * Math.PI * 2 + 0.4, rr = 3.4 + (i % 2) * 1.2;
-      const rock = addMesh(root, new THREE.IcosahedronGeometry(0.3 + (i % 3) * 0.12, 0), rockMat, Math.cos(a) * rr, 1.5 + (i % 3) * 0.7, Math.sin(a) * rr * 0.8 - 1.5);
-      rock.rotation.set(i * 0.7, i * 1.1, i * 0.3);
-      rock.userData.floatRock = true;
-      props.push(rock);
-      addMesh(root, new THREE.TorusGeometry(0.42 + (i % 2) * 0.12, 0.016, 6, 22), glowMat(theme.accent, 1.6), 0, 0, 0).position.copy(rock.position).setY(rock.position.y - 0.55);
+      const a = i / 5 * Math.PI * 2 + 0.4, rad = 3.4 + (i % 2) * 1.2;
+      const rx0 = Math.cos(a) * rad, ry0 = 1.5 + (i % 3) * 0.7, rz0 = Math.sin(a) * rad * 0.8 - 1.5;
+      rr.bone('rock' + i, null, rx0, ry0, rz0, i * 0.7, i * 1.1, i * 0.3);
+      rr.addLocal(new THREE.IcosahedronGeometry(0.3 + (i % 3) * 0.12, 0), rockMat, 'rock' + i);
+      rr.bone('ring' + i, 'rock' + i, rx0, ry0 - 0.55, rz0);
+      rr.addLocal(new THREE.TorusGeometry(0.42 + (i % 2) * 0.12, 0.016, 6, 22), rockGlow, 'ring' + i);
+      rocks.push({ rock: rr.bones['rock' + i], ring: rr.bones['ring' + i], baseY: ry0, phase: i * 1.3 });
     }
+    const rbuilt = rr.build('rocks');
+    root.add(rbuilt.group);
   } else {
     // B-01：两盏暖色立式灯柱 + 断墙残段
     const lampMat = glowMat(0xffb347, 1.8);
@@ -718,7 +954,7 @@ function buildMap(theme, key) {
   const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x9fc4ff, size: 0.07, transparent: true, opacity: 0.7, depthWrite: false }));
   root.add(stars);
 
-  root.userData.parts = { gate, portalDisc, portalDisc2, portalRing, portalRing2, gateLight, coreOrb, coreCage, coreCage2, coreLight, pillars, billboards, crystals, props, liquid, stars, neon, neon2, crystalMat: crystal, screen, portalMat, portalMat2, loop, loop2 };
+  root.userData.parts = { gate, portalDisc, portalDisc2, portalRing, portalRing2, gateLight, coreOrb, coreCage, coreCage2, coreLight, pillars, billboards, crystals, props, liquid, liquidMat, steam, rocks, stars, neon, neon2, crystalMat: crystal, screen, portalMat, portalMat2, loop, loop2 };
   root.userData.walls = walls;
 
   // —— 可收集物「光尘结晶 / 补给箱」：地图上 3 处发光物件，靠近自动拾取 ——
@@ -728,32 +964,35 @@ function buildMap(theme, key) {
     { id: key + '-b', x: 3.4, z: -2.0, type: 'bait', label: '属性诱饵补给', icon: '◈', tint: theme.accent2 },
     { id: key + '-c', x: 0.0, z: -3.4, type: 'crystal', label: '光尘结晶', icon: '✦', tint: theme.portal },
   ];
+  // 骨骼蒙皮：每个拾取物一套 SkinRig（rigRoot → core 浮动/自转、ring 环绕、base 地面环脉动）
   for (const spot of PICKUP_SPOTS) {
     const g = grp(root, spot.x, 0, spot.z);
     const gm = glowMat(spot.tint, 2.2);
-    let core;
+    const pr = SkinRig();
+    const baseY = spot.type === 'bait' ? 0.62 : 0.78;
+    pr.bone('core', null, 0, baseY, 0);
+    pr.bone('ring', null, 0, baseY, 0, Math.PI / 2, 0, 0);
+    pr.bone('base', null, 0, 0.02, 0);
     if (spot.type === 'bait') {
       // 补给箱：小方箱 + 发光带
-      core = addMesh(g, new THREE.BoxGeometry(0.42, 0.42, 0.42), mat(0x3a3022, { rough: 0.45, metal: 0.6 }), 0, 0.62, 0);
-      addMesh(g, new THREE.BoxGeometry(0.46, 0.08, 0.46), gm, 0, 0.62, 0);
-      addMesh(g, new THREE.BoxGeometry(0.08, 0.46, 0.46), gm, 0, 0.62, 0);
-      addMesh(g, new THREE.TorusGeometry(0.34, 0.025, 6, 20), gm, 0, 0.62, 0).rotation.x = Math.PI / 2;
+      pr.addLocal(new THREE.BoxGeometry(0.42, 0.42, 0.42), mat(0x3a3022, { rough: 0.45, metal: 0.6 }), 'core', 0, 0, 0);
+      pr.addLocal(new THREE.BoxGeometry(0.46, 0.08, 0.46), gm, 'core', 0, 0, 0);
+      pr.addLocal(new THREE.BoxGeometry(0.08, 0.46, 0.46), gm, 'core', 0, 0, 0);
+      pr.addLocal(new THREE.TorusGeometry(0.34, 0.025, 6, 20), gm, 'ring', 0, 0, 0);
     } else {
       // 光尘结晶：旋转八面体 + 光环
-      core = addMesh(g, new THREE.OctahedronGeometry(0.26, 0), gm, 0, 0.78, 0);
-      core.scale.set(1, 1.5, 1);
-      const ring = addMesh(g, new THREE.TorusGeometry(0.36, 0.022, 6, 24), glowMat(spot.tint, 1.8), 0, 0.78, 0);
-      ring.rotation.x = Math.PI / 2;
+      pr.addLocal(new THREE.OctahedronGeometry(0.26, 0), gm, 'core', 0, 0, 0, { scale: [1, 1.5, 1] });
+      pr.addLocal(new THREE.TorusGeometry(0.36, 0.022, 6, 24), glowMat(spot.tint, 1.8), 'ring', 0, 0, 0);
     }
-    // 地面标识环 + 点光
-    const baseRing = addMesh(g, new THREE.RingGeometry(0.34, 0.42, 24), glowMat(spot.tint, 1.2, { transparent: true, opacity: 0.55, side: THREE.DoubleSide }), 0, 0.02, 0);
-    baseRing.rotation.x = -Math.PI / 2;
+    // 地面标识环 + 点光（点光仍直接挂 g，隐藏时只关 intensity）
+    pr.addLocal(new THREE.RingGeometry(0.34, 0.42, 24), glowMat(spot.tint, 1.2, { transparent: true, opacity: 0.55, side: THREE.DoubleSide }), 'base', 0, 0, 0, { rx: -Math.PI / 2 });
+    const pbuilt = pr.build('pickup-' + spot.id);
+    g.add(pbuilt.group);
     const light = new THREE.PointLight(spot.tint, 0.9, 3.6, 2);
     light.position.set(0, 0.8, 0);
     g.add(light);
-    const ring = g.children.find((c) => c.geometry && c.geometry.type === 'TorusGeometry');
     g.userData.pickupId = spot.id;
-    pickups.push({ id: spot.id, type: spot.type, label: spot.label, icon: spot.icon, g, core, ring, baseRing, light, baseY: 0.62, phase: Math.random() * 6.28, taken: false });
+    pickups.push({ id: spot.id, type: spot.type, label: spot.label, icon: spot.icon, g, rig: pbuilt, core: pbuilt.bones.core, ring: pbuilt.bones.ring, baseRing: pbuilt.bones.base, spin: pbuilt.bones.rigRoot, light, baseY, phase: Math.random() * 6.28, taken: false });
   }
   root.userData.pickups = pickups;
 
@@ -770,45 +1009,48 @@ function buildMap(theme, key) {
     { id: key + '-npc', type: 'npc', x: spotsFor.npc.x, z: spotsFor.npc.z, label: spotsFor.npc.label },
     { id: key + '-stele', type: 'stele', x: spotsFor.stele.x, z: spotsFor.stele.z, label: spotsFor.stele.label }
   ];
+  // 骨骼蒙皮：每个事件点一套 SkinRig（rigRoot → body 主体 / float 顶部浮动标记 / ring 地面光环）
   for (const spot of EVENT_SPOTS) {
     const g = grp(root, spot.x, 0, spot.z);
     const tint = THEMES[key]?.accent ?? 0xe3b76a;
     const em = glowMat(tint, 1.6);
+    const er = SkinRig();
+    er.bone('body', null, 0, 0, 0);
+    er.bone('float', null, 0, spot.type === 'npc' ? 2.15 : 1.78, 0);
+    er.bone('ring', null, 0, 0.025, 0, -Math.PI / 2, 0, 0);
     if (spot.type === 'npc') {
       // NPC 训练师：人身（双腿、躯干披风、头、肩灯）+ 头顶浮动光晶
       const skinM = mat(0xd8a98a, { rough: 0.7 });
       const clothM = mat(0x2a2434, { rough: 0.75, metal: 0.1 });
       const cloakM = mat(0x3a2c1c, { rough: 0.8 });
-      addMesh(g, new THREE.BoxGeometry(0.12, 0.55, 0.14), clothM, -0.11, 0.28, 0);
-      addMesh(g, new THREE.BoxGeometry(0.12, 0.55, 0.14), clothM, 0.11, 0.28, 0);
-      addMesh(g, new THREE.BoxGeometry(0.42, 0.55, 0.26), cloakM, 0, 0.85, 0);
-      addMesh(g, new THREE.BoxGeometry(0.44, 0.07, 0.28), em, 0, 0.62, 0);
-      addMesh(g, new THREE.SphereGeometry(0.17, 16, 12), skinM, 0, 1.3, 0);
-      addMesh(g, new THREE.SphereGeometry(0.185, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(0x111214, { rough: 0.8 }), 0, 1.34, 0);
-      addMesh(g, new THREE.BoxGeometry(0.16, 0.3, 0.16), clothM, -0.3, 0.88, 0);
-      addMesh(g, new THREE.BoxGeometry(0.16, 0.3, 0.16), clothM, 0.3, 0.88, 0);
+      er.add(new THREE.BoxGeometry(0.12, 0.55, 0.14), clothM, 'body', -0.11, 0.28, 0);
+      er.add(new THREE.BoxGeometry(0.12, 0.55, 0.14), clothM, 'body', 0.11, 0.28, 0);
+      er.add(new THREE.BoxGeometry(0.42, 0.55, 0.26), cloakM, 'body', 0, 0.85, 0);
+      er.add(new THREE.BoxGeometry(0.44, 0.07, 0.28), em, 'body', 0, 0.62, 0);
+      er.add(new THREE.SphereGeometry(0.17, 16, 12), skinM, 'body', 0, 1.3, 0);
+      er.add(new THREE.SphereGeometry(0.185, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), mat(0x111214, { rough: 0.8 }), 'body', 0, 1.34, 0);
+      er.add(new THREE.BoxGeometry(0.16, 0.3, 0.16), clothM, 'body', -0.3, 0.88, 0);
+      er.add(new THREE.BoxGeometry(0.16, 0.3, 0.16), clothM, 'body', 0.3, 0.88, 0);
       // 灯杖（肩侧斜举）+ 头顶感叹
-      const rod = addMesh(g, new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6), mat(0x8a7a5a, { rough: 0.5, metal: 0.5 }), 0.36, 1.05, 0.04);
-      rod.rotation.z = -0.12;
-      addMesh(g, new THREE.SphereGeometry(0.07, 10, 8), em, 0.2, 1.72, 0.04);
-      const mark = addMesh(g, new THREE.OctahedronGeometry(0.13, 0), em, 0, 2.15, 0);
-      mark.userData.float = true;
+      er.add(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6), mat(0x8a7a5a, { rough: 0.5, metal: 0.5 }), 'body', 0.36, 1.05, 0.04, { rz: -0.12 });
+      er.add(new THREE.SphereGeometry(0.07, 10, 8), em, 'body', 0.2, 1.72, 0.04);
+      er.addLocal(new THREE.OctahedronGeometry(0.13, 0), em, 'float', 0, 0, 0);
     } else {
       // 石碑：碑座 + 碑身 + 符纹 + 顶部光球
-      addMesh(g, new THREE.BoxGeometry(0.95, 0.16, 0.6), mat(0x241f1a, { rough: 0.8 }), 0, 0.08, 0);
-      addMesh(g, new THREE.BoxGeometry(0.62, 1.35, 0.26), mat(0x3a332a, { rough: 0.75, metal: 0.1 }), 0, 0.82, 0);
-      addMesh(g, new THREE.BoxGeometry(0.4, 0.86, 0.29), em, 0, 0.85, 0);
-      addMesh(g, new THREE.BoxGeometry(0.74, 0.1, 0.34), mat(0x241f1a, { rough: 0.8 }), 0, 1.52, 0);
-      const orb = addMesh(g, new THREE.SphereGeometry(0.11, 14, 10), em, 0, 1.78, 0);
-      orb.userData.float = true;
+      er.add(new THREE.BoxGeometry(0.95, 0.16, 0.6), mat(0x241f1a, { rough: 0.8 }), 'body', 0, 0.08, 0);
+      er.add(new THREE.BoxGeometry(0.62, 1.35, 0.26), mat(0x3a332a, { rough: 0.75, metal: 0.1 }), 'body', 0, 0.82, 0);
+      er.add(new THREE.BoxGeometry(0.4, 0.86, 0.29), em, 'body', 0, 0.85, 0);
+      er.add(new THREE.BoxGeometry(0.74, 0.1, 0.34), mat(0x241f1a, { rough: 0.8 }), 'body', 0, 1.52, 0);
+      er.addLocal(new THREE.SphereGeometry(0.11, 14, 10), em, 'float', 0, 0, 0);
     }
-    const baseRing = addMesh(g, new THREE.RingGeometry(0.42, 0.52, 28), glowMat(tint, 1.0, { transparent: true, opacity: 0.5, side: THREE.DoubleSide }), 0, 0.025, 0);
-    baseRing.rotation.x = -Math.PI / 2;
+    er.addLocal(new THREE.RingGeometry(0.42, 0.52, 28), glowMat(tint, 1.0, { transparent: true, opacity: 0.5, side: THREE.DoubleSide }), 'ring', 0, 0, 0);
+    const ebuilt = er.build('event-' + spot.id);
+    g.add(ebuilt.group);
     const light = new THREE.PointLight(tint, 0.8, 4.2, 2);
     light.position.set(0, 1.3, 0);
     g.add(light);
     g.userData.eventId = spot.id;
-    eventPoints.push({ id: spot.id, type: spot.type, label: spot.label, g, baseRing, light, phase: Math.random() * 6.28, done: false });
+    eventPoints.push({ id: spot.id, type: spot.type, label: spot.label, g, rig: ebuilt, body: ebuilt.bones.body, floatBone: ebuilt.bones.float, baseRing: ebuilt.bones.ring, light, phase: Math.random() * 6.28, done: false });
   }
   root.userData.events = eventPoints;
   return root;
@@ -995,6 +1237,7 @@ function createDiorama() {
   // 销毁旧模型：释放几何体，并把属于它的材质一起释放（材质有缓存复用，按 dispose 安全处理）
   function disposeObject(obj) {
     obj.traverse((o) => {
+      if (o.isSkinnedMesh && o.skeleton && o.skeleton.dispose) o.skeleton.dispose();
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -1350,11 +1593,25 @@ function createDiorama() {
   const tmpV = new THREE.Vector3();
 
   // 每帧把角色/同伴放到世界位置，并更新相机跟随
+  let walkBob = 0;
   function updateActors(dt) {
     // 训练师朝向：有目标时面向目标；否则保持
-    const moving = !!player.moveGoal;
-    trainer.position.set(player.x, 0.0, player.z);
-    trainer.rotation.y = player.yaw;
+    trainer.position.set(player.x, walkBob, player.z);
+    trainer.rotation.set(0, player.yaw, 0);
+    // 反应动作的根位移（骨骼动画之外的整体位移：突刺转身 / 受击后仰 / 欢呼起跳）
+    if (react.t > 0) {
+      const p = 1 - react.t / react.dur;
+      const env = Math.sin(p * Math.PI);
+      if (react.kind === 'strike') {
+        trainer.rotation.y = player.yaw + env * 0.45;
+      } else if (react.kind === 'hurt') {
+        trainer.rotation.z = env * 0.16;
+        trainer.position.x = player.x - Math.sin(player.yaw) * env * 0.22;
+        trainer.position.z = player.z - Math.cos(player.yaw) * env * 0.22;
+      } else if (react.kind === 'cheer') {
+        trainer.position.y = walkBob + Math.abs(Math.sin(p * Math.PI * 2)) * 0.28 * (1 - p * 0.3);
+      }
+    }
     // 同伴怪兽：在角色左后方半个身位跟随
     const back = new THREE.Vector3(-0.62, 0, -0.45).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
     pet.position.set(player.x + back.x, 0.42 + Math.sin(elapsed * 1.55) * 0.05, player.z + back.z);
@@ -1421,71 +1678,119 @@ function createDiorama() {
     const sg = mapSets[zoneKey];
     const P = sg.userData.parts;
 
-    // —— 角色：行走 / 待机 / 反应 ——
-    const tr = trainer.userData.parts;
+    // —— 角色：行走 / 待机 / 反应（骨骼蒙皮动画：全部通过 rig.bones 驱动）——
+    const tb = trainer.userData.rig.bones;
+    const tl = trainer.userData.rig.lights;
+    let sw = 0, movingNow = false;
     if (player.walking) {
       player.walkPhase += dt * 9.5;
-      const sw = Math.sin(player.walkPhase);
-      tr.legL.rotation.x = sw * 0.55;
-      tr.legR.rotation.x = -sw * 0.55;
-      trainer.position.y = Math.abs(Math.sin(player.walkPhase)) * 0.07;
-      tr.capeG.rotation.x = -0.28 - Math.sin(player.walkPhase * 2) * 0.06;
-      tr.capeG.rotation.y = Math.sin(player.walkPhase) * 0.08;
+      sw = Math.sin(player.walkPhase);
+      movingNow = true;
+      walkBob = Math.abs(Math.sin(player.walkPhase)) * 0.05;
     } else {
       player.walkPhase *= 0.85;
-      tr.legL.rotation.x *= 0.82;
-      tr.legR.rotation.x *= 0.82;
-      trainer.position.y = 0.0 + Math.sin(elapsed * 1.7) * 0.018;
-      const breeze = Math.sin(elapsed * 1.3) * 0.04;
-      tr.capeG.rotation.y = breeze; tr.capeInner.rotation.y = breeze * 0.7;
-      tr.capeG.rotation.x = 0;
+      sw = Math.sin(player.walkPhase) * 0.4;
+      walkBob = 0;
     }
+    // 反应强度包络（叠加在基础姿态之上）：突刺 / 受击 / 欢呼
+    let env = 0, reactKind = '';
     if (react.t > 0) {
       react.t = Math.max(0, react.t - dt);
       const p = 1 - react.t / react.dur;
-      const env = Math.sin(p * Math.PI);
-      if (react.kind === 'strike') {
-        trainer.rotation.y = player.yaw + env * 0.5;
-        trainer.position.x = player.x + 0.0;
-        tr.staff.rotation.x = -0.14 - env * 0.9;
-      } else if (react.kind === 'hurt') {
-        trainer.rotation.z = env * 0.16;
-        trainer.position.x = player.x - Math.sin(player.yaw) * -env * 0.22;
-      } else if (react.kind === 'cheer') {
-        trainer.position.y += Math.abs(Math.sin(p * Math.PI * 2)) * 0.28 * (1 - p * 0.3);
-        tr.staff.rotation.z = -0.52 + env * 0.9;
-        tr.staff.position.y = 1.0 + env * 0.25;
-      }
-      if (react.t === 0) {
-        trainer.rotation.set(0, player.yaw, 0);
-        tr.staff.rotation.set(-0.14, 0, -0.52);
-        tr.staff.position.set(0.36, 1.0, 0.1);
-      }
+      env = Math.sin(p * Math.PI);
+      reactKind = react.kind;
     }
-    // 角色细节：头微转、核心脉冲、杖珠呼吸、眼睛闪烁
-    tr.head.rotation.y = Math.sin(elapsed * 0.6) * 0.12;
-    tr.head.rotation.x = Math.sin(elapsed * 0.8) * 0.03;
+    const damp = 1 - Math.pow(0.0006, dt);   // 待机回正速度
+    const k = movingNow ? 0.5 : damp;        // 行走时肢体跟得上节奏
+    // 腿：大腿摆动、膝盖只向后弯、脚踝微调
+    tb.thighL.rotation.x += (-sw * 0.62 - tb.thighL.rotation.x) * k;
+    tb.thighR.rotation.x += (sw * 0.62 - tb.thighR.rotation.x) * k;
+    tb.shinL.rotation.x += (Math.max(0, sw) * 0.78 - tb.shinL.rotation.x) * k;
+    tb.shinR.rotation.x += (Math.max(0, -sw) * 0.78 - tb.shinR.rotation.x) * k;
+    tb.footL.rotation.x += (-sw * 0.14 - tb.footL.rotation.x) * k;
+    tb.footR.rotation.x += (sw * 0.14 - tb.footR.rotation.x) * k;
+    // 手臂：与腿反向摆动，前臂自然弯曲
+    tb.armL.rotation.x += (sw * 0.48 - tb.armL.rotation.x) * k;
+    tb.armR.rotation.x += (-sw * 0.48 - tb.armR.rotation.x) * k;
+    tb.armL.rotation.z += (0.06 - tb.armL.rotation.z) * damp;
+    tb.armR.rotation.z += (-0.06 - tb.armR.rotation.z) * damp;
+    tb.foreArmL.rotation.x += (-0.22 - Math.max(0, sw) * 0.3 - tb.foreArmL.rotation.x) * k;
+    tb.foreArmR.rotation.x += (-0.22 - Math.max(0, -sw) * 0.3 - tb.foreArmR.rotation.x) * k;
+    // 躯干与头：走路轻微扭转 + 待机呼吸
+    const br = Math.sin(elapsed * 1.7);
+    tb.hips.position.y = 0.86 + walkBob * 0.35 + br * 0.008;
+    tb.spine.rotation.y += (sw * 0.09 - tb.spine.rotation.y) * k;
+    tb.spine.rotation.x += (0.02 + br * 0.015 - tb.spine.rotation.x) * damp;
+    tb.chest.rotation.x += (0.04 + br * 0.02 - tb.chest.rotation.x) * damp;
+    tb.head.rotation.x += (Math.sin(elapsed * 0.8) * 0.03 - tb.head.rotation.x) * damp;
+    tb.head.rotation.y += ((movingNow ? -sw * 0.06 : Math.sin(elapsed * 0.6) * 0.12) - tb.head.rotation.y) * damp;
+    // 披风：行走时向后飘起，待机时随微风轻摆
+    const capeX = movingNow ? 0.34 + Math.sin(player.walkPhase * 2) * 0.08 : 0.05 + Math.sin(elapsed * 1.3) * 0.03;
+    tb.cape.rotation.x += (capeX - tb.cape.rotation.x) * damp;
+    tb.cape.rotation.y += (sw * 0.1 - tb.cape.rotation.y) * damp;
+    tb.capeTip.rotation.x += ((movingNow ? 0.18 + Math.sin(player.walkPhase * 2 + 0.9) * 0.1 : 0.04 + Math.sin(elapsed * 1.6 + 0.7) * 0.04) - tb.capeTip.rotation.x) * damp;
+    if (env > 0) {
+      if (reactKind === 'strike') {
+        tb.armL.rotation.x += -1.55 * env;
+        tb.foreArmL.rotation.x += -0.85 * env;
+        tb.weapon.rotation.x = 0.12 - 0.7 * env;
+        tb.weapon.rotation.z = 0.35 + 0.5 * env;
+        tb.spine.rotation.y += -0.38 * env;
+      } else if (reactKind === 'hurt') {
+        tb.spine.rotation.x += -0.3 * env;
+        tb.head.rotation.x += -0.22 * env;
+        tb.armL.rotation.z += 0.45 * env;
+        tb.armR.rotation.z += -0.45 * env;
+      } else if (reactKind === 'cheer') {
+        tb.armL.rotation.x += -2.3 * env;
+        tb.armR.rotation.x += -2.3 * env;
+        tb.armL.rotation.z += 0.35 * env;
+        tb.armR.rotation.z += -0.35 * env;
+        tb.weapon.rotation.z = 0.35 - 0.6 * env;
+        tb.head.rotation.x += -0.18 * env;
+      }
+    } else {
+      tb.weapon.rotation.x = 0.12;
+      tb.weapon.rotation.z = 0.35;
+    }
+    // 角色细节：核心脉冲、匕首光珠呼吸、单眼眨眼
     const pulse = 1 + Math.sin(elapsed * 2.2) * 0.1;
-    tr.core.scale.setScalar(pulse);
-    tr.coreHalo.scale.setScalar(1 + (pulse - 1) * 1.6);
-    tr.coreHalo.rotation.z = elapsed * 0.5;
-    tr.orb.scale.setScalar(1 + Math.sin(elapsed * 2.6 + 1) * 0.08);
-    tr.orbRing.rotation.z = elapsed * 0.9;
-    tr.staffLight.intensity = 0.8 + Math.sin(elapsed * 2.6) * 0.25;
-    const blink = Math.sin(elapsed * 1.9) > 0.965 ? 0.25 : 1;
-    tr.eyeL.scale.y = blink; tr.eyeR.scale.y = blink;
+    tb.core.scale.setScalar(pulse);
+    tb.coreHalo.scale.setScalar(1 + (pulse - 1) * 1.6);
+    tb.coreHalo.rotation.z = elapsed * 0.5;
+    tb.orb.scale.setScalar(1 + Math.sin(elapsed * 2.6 + 1) * 0.08);
+    tb.orbRing.rotation.z = elapsed * 0.9;
+    tl.weaponLight.intensity = 0.8 + Math.sin(elapsed * 2.6) * 0.25;
+    tb.eye.scale.y = Math.sin(elapsed * 1.9) > 0.965 ? 0.25 : 1;
     updateActors(dt);
 
     // —— 同伴怪兽：跟随当前出战怪兽（换兽/捕获/进化时同步模型）——
     syncPet();
-    // —— 同伴怪兽：眨眼 / 额斑闪烁 / 耳朵抖动 ——
-    const mp = pet.userData.parts;
+    // —— 同伴怪兽：骨骼蒙皮动画（呼吸 / 眨眼 / 耳尾翼触角 / 走路小碎步）——
+    const mr = pet.userData.rig;
+    const mb = mr.bones;
     pet.rotation.z = Math.sin(elapsed * 0.9) * 0.03;
+    const mb1 = Math.sin(elapsed * 2.2);
+    mb.body.scale.set(1 + mb1 * 0.025, 1 - mb1 * 0.03, 1 + mb1 * 0.025);
+    mb.body.position.y = mr.bodyY + Math.sin(elapsed * 1.55) * 0.02;
+    mb.head.rotation.x = Math.sin(elapsed * 1.3) * 0.04;
+    mb.head.rotation.y = Math.sin(elapsed * 0.7) * 0.06;
     const mblink = Math.sin(elapsed * 1.4 + 0.6) > 0.97 ? 0.2 : 1;
-    for (const e of mp.eyes) e.scale.y = 1.18 * mblink;
-    for (let i = 0; i < mp.spots.length; i++) mp.spots[i].scale.setScalar(1 + Math.sin(elapsed * 3 + i) * 0.12);
-    for (let i = 0; i < mp.ears.length; i++) mp.ears[i].rotation.z = (i === 0 ? 1 : -1) * (0.55 + Math.sin(elapsed * 2.2 + i) * 0.05);
-    mp.glow.intensity = 1.15 + Math.sin(elapsed * 2.4) * 0.3;
+    mb.eyeL.scale.y = mblink; mb.eyeR.scale.y = mblink;
+    if (mb.earL) mb.earL.rotation.z = 0.07 + Math.sin(elapsed * 2.2) * 0.07;
+    if (mb.earR) mb.earR.rotation.z = -0.07 - Math.sin(elapsed * 2.2 + 0.4) * 0.07;
+    if (mb.tail) { mb.tail.rotation.y = Math.sin(elapsed * 2.6) * 0.35; mb.tail.rotation.x = Math.sin(elapsed * 1.9) * 0.1; }
+    if (mb.wingL && mb.wingR) { const fl = Math.sin(elapsed * 6) * 0.32; mb.wingL.rotation.z = 0.12 + fl; mb.wingR.rotation.z = -0.12 - fl; }
+    if (mb.antennaL && mb.antennaR) { const aw = Math.sin(elapsed * 2.8) * 0.12; mb.antennaL.rotation.z = aw; mb.antennaR.rotation.z = -aw; }
+    if (mb.fin) mb.fin.rotation.x = Math.sin(elapsed * 2.1) * 0.08;
+    if (mb.dome) mb.dome.rotation.y = elapsed * 0.8;
+    if (mb.crown) mb.crown.rotation.y = elapsed * 0.6;
+    // 跟随行走时的小碎步（短脚交替摆动）
+    const mstep = movingNow ? Math.sin(elapsed * 11) * 0.35 : 0;
+    if (mb.footL) { mb.footL.rotation.x = mstep; mb.footR.rotation.x = -mstep; }
+    if (mb.armL) { mb.armL.rotation.x = -mstep * 0.8; mb.armR.rotation.x = mstep * 0.8; }
+    mr.lights.glow.intensity = 1.15 + Math.sin(elapsed * 2.4) * 0.3;
+    mr.mats.light.emissiveIntensity = 2.5 + Math.sin(elapsed * 3) * 0.5;
 
     // —— 地图主题对象动画 ——
     P.portalMat.opacity = 0.14 + Math.sin(elapsed * 1.8) * 0.07 + Math.sin(elapsed * 4.6) * 0.02;
@@ -1509,7 +1814,7 @@ function createDiorama() {
     }
     for (let i = 0; i < P.billboards.length; i++) {
       const bb = P.billboards[i];
-      bb.g.position.y = bb.baseY + Math.sin(elapsed * 0.9 + i * 2.1) * 0.08;
+      bb.bone.position.y = bb.baseY + Math.sin(elapsed * 0.9 + i * 2.1) * 0.08;
     }
     for (let i = 0; i < P.crystals.length; i++) {
       const cr = P.crystals[i];
@@ -1517,18 +1822,19 @@ function createDiorama() {
       cr.m.rotation.y += dt * (0.25 + i * 0.05);
       cr.m.rotation.x = cr.baseRot.x + Math.sin(elapsed * 0.8 + i) * 0.15;
     }
-    // —— 环境差异化道具动画：B-03 浮石上下浮动 / B-02 蒸汽缓慢上升 ——
-    for (let i = 0; i < P.props.length; i++) {
-      const pr = P.props[i];
-      if (pr.userData && pr.userData.floatRock) {
-        pr.position.y = pr.userData.floatRock.baseY + Math.sin(elapsed * 0.8 + pr.userData.floatRock.phase) * 0.22;
-        pr.rotation.y += dt * 0.25;
-      } else if (pr.geometry && pr.geometry.type === 'SphereGeometry' && pr.material && pr.material.transparent) {
-        // B-02 蒸汽球：缓慢上升并淡出回到底部
-        const t = (elapsed * 0.18 + i * 0.37) % 1;
-        pr.position.y = 1.0 + t * 2.2;
-        pr.material.opacity = 0.28 * Math.sin(t * Math.PI);
-      }
+    // —— 环境差异化道具动画（骨骼蒙皮）：B-03 浮石 rock→ring 骨骼链 / B-02 蒸汽骨骼上升淡出 ——
+    for (let i = 0; i < P.rocks.length; i++) {
+      const rk = P.rocks[i];
+      rk.rock.position.y = rk.baseY + Math.sin(elapsed * 0.8 + rk.phase) * 0.22;
+      rk.rock.rotation.y += dt * 0.25;
+      rk.ring.rotation.z = elapsed * 0.7 + i;
+      rk.ring.rotation.x = Math.sin(elapsed * 1.3 + i) * 0.35;
+    }
+    for (let i = 0; i < P.steam.length; i++) {
+      const sb = P.steam[i].bone;
+      const t = (elapsed * 0.18 + i * 0.37) % 1;
+      sb.position.y = 1.0 + t * 2.2;
+      sb.scale.setScalar(0.35 + 0.65 * Math.sin(t * Math.PI));
     }
     // —— 事件点：NPC / 石碑 发光与「靠近触发」提示 ——
     let nearEvNow = null;
@@ -1540,9 +1846,12 @@ function createDiorama() {
         evp.g.visible = true;
         const pulse = 0.75 + Math.sin(elapsed * 2.2 + evp.phase) * 0.22;
         if (evp.light) evp.light.intensity = 0.55 + pulse * 0.5;
-        if (evp.baseRing) { evp.baseRing.scale.setScalar(pulse * (done ? 0.7 : 1)); evp.baseRing.visible = !done; }
-        const children = evp.g.children;
-        for (const c of children) if (c.userData && c.userData.float) { c.position.y = (evp.type === 'npc' ? 2.05 : 1.78) + Math.sin(elapsed * 2.0 + evp.phase) * 0.08; c.rotation.y = elapsed * 1.2; }
+        if (evp.baseRing) evp.baseRing.scale.setScalar(done ? 0.0001 : pulse);
+        if (evp.floatBone) {
+          evp.floatBone.position.y = (evp.type === 'npc' ? 2.05 : 1.78) + Math.sin(elapsed * 2.0 + evp.phase) * 0.08;
+          evp.floatBone.rotation.y = elapsed * 1.2;
+        }
+        if (evp.body) evp.body.rotation.y = Math.sin(elapsed * 0.9 + evp.phase) * 0.12;
         if (!done) {
           const d = Math.hypot(player.x - evp.g.position.x, player.z - evp.g.position.z);
           if (d < 2.3 && !nearEvNow) nearEvNow = evp;
@@ -1559,7 +1868,7 @@ function createDiorama() {
         if (gone) pk.taken = true;
         setPickupGone(pk, gone);
         if (gone) { pk.light.intensity = 0; continue; }
-        pk.g.rotation.y = elapsed * 0.9 + pk.phase;
+        pk.spin.rotation.y = elapsed * 0.9 + pk.phase;
         pk.core.position.y = pk.baseY + Math.sin(elapsed * 1.8 + pk.phase) * 0.12;
         if (pk.ring) { pk.ring.rotation.z = elapsed * 0.6; pk.ring.position.y = pk.core.position.y; }
         pk.baseRing.scale.setScalar(1 + Math.sin(elapsed * 2.4 + pk.phase) * 0.08);
@@ -1607,7 +1916,7 @@ function createDiorama() {
       }
     }
     P.liquid.position.y = 0.75 + Math.sin(elapsed * 1.3) * 0.03;
-    P.liquid.material.opacity = 0.5 + Math.sin(elapsed * 1.6) * 0.12;
+    P.liquidMat.opacity = 0.5 + Math.sin(elapsed * 1.6) * 0.12;
     P.stars.rotation.y = elapsed * 0.004;
 
     // —— 光尘：整体缓慢旋转 + 逐点上浮（循环，包住整张地图）——
@@ -1776,7 +2085,8 @@ function createDiorama() {
   raf = requestAnimationFrame(tick);
 
   return {
-    renderer, scene, camera, mapSets, trainer, pet, player,
+    renderer, scene, camera, mapSets, trainer, player,
+    get pet() { return pet; },
     setTheme(key) { setTheme(key); pulseZoneFlash(); },
     setBattle(b) { activeBattle = !!(b && b.active); if (activeBattle) { player.moveGoal = null; marker.visible = false; } },
     setPet(speciesId, evolved) { if (speciesId) { petForced = { species: speciesId, evolved: !!evolved }; createPet(speciesId, !!evolved); } },
