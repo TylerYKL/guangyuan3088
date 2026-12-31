@@ -265,3 +265,14 @@ node simulate.js 30 out.json    # 自定义局数 / 输出文件
 - **修复**：改成 `wx = nx·cos az + nz·sin az, wz = −nx·sin az + nz·cos az`。
 - **验收**：`setOrbit(0.6)` / `setOrbit(−0.8)` / `0` 下分别按 W / A / S / D，位移方向与期望方向的点积均为 1.000（az=0 的 W 从出生点直走会撞到中央核心并沿边滑开，属正常碰撞滑行）。
 - **注意**：Service Worker 缓存名升到 `guangyuan3088-v5`。
+
+## 阶段 9：光渊回廊 + 存档版本迁移（2026-12-31）
+
+- **光渊回廊（通关后）**：击败 B-03 首领（`state.cleared`）后开放。从第 1 层起逐层挑战「回廊投影」，层数越高越强；每过一层拿到金币（`10 + 层数×3`）、每 5 层额外 +3 水晶，并回复全队存活怪兽 20% 最大 HP，随后弹出面板选择「继续下一层」或「离开回廊」。全灭或主动撤退（`#btlFlee`）结束本次挑战。
+  - 周常：按 ISO 周（周一 0 点）刷新，`state.corridor = { week, best, claimed, bestEver }` 记录本周最佳、已领档位与历史最深。本周最佳达到 **5 / 10 / 15 层** 可在任务面板领取三档周常奖励（金币 + 水晶 + 凝胶）。
+  - 敌人：`corridorEnemy(floor)` 按周 + 层数哈希选种（1–3 层 lumi/umbry/glint/shade；4–7 层 glint/shade/mirus/noctis；8 层+ mirus/noctis/solara/voidmaw），等级 `clamp(1 + Math.floor(floor * 0.7), 1, 30)`，hpMul `1 + 0.03×(floor-1)`、atkMul `1 + 0.015×(floor-1)`，名「回廊投影 · X」。回廊投影不可捕获（诱饵无效、`#eCap` 显示不可捕获）。
+  - 入口：任务面板（`renderGoalSheet`）的回廊卡片——未通关显示「通关后开放」，通关后显示三档奖励、本周最佳 / 历史最深、进入按钮与领取按钮；训练师手册新增「回廊」提示条。
+- **存档版本迁移**：`SAVE_VERSION = 2`，新档 `v: 2`。读到 v1 旧档时 `migrateSave` 补齐 `corridor` 默认值并写回 v2，其余字段（cleared / coins / collection 等）原样保留；存档缺 `corridor` 时 `ensureCorridor()` 也会补全。
+- **数值仿真**：新增 `tools/sim_corridor.js`（`node tools/sim_corridor.js [种子数=24] [每档轮数=3] [层数上限=25]`）——先用原策略打通关得到真实通关存档，再从该存档进回廊一路「继续」直到全灭。结果见 `tools/SIMULATION.md`：balanced 平均 11.91 层 / 最高 16 层 / 到 10 层 55/69 / 到 15 层 3/69；expert 平均 13.47 层 / 最高 17 层 / 到 10 层 61/66 / 到 15 层 22/66。
+- **验收**（2026-12-31，`?dev=1&nosw=1`，8132）：`node --check game.js/diorama3d.js/sw.js` 通过；新档回廊卡片锁定文案 → 设 cleared 后出现「进入回廊 · 第 1 层」→ 3D 战斗显示「光渊回廊 · 第 1 层」与提示条、`eCap` 不可捕获 → 通关面板 → 继续第 2 层 → 连打到第 5 层（best 5、crystals +3、potions +4、coins 506）→ 离开 → 领第 1 档（coins 586、crystals 9、claimed 1）→ 第 1 层撤退（止步第 1 层）→ 全灭（全员回满、金币 -10、止步第 1 层）→ v1 旧档刷新后迁移为 v2 成功；console error 0。
+- **注意**：Service Worker 缓存名升到 `guangyuan3088-v6`。

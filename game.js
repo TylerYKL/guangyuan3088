@@ -137,7 +137,21 @@ const RANKS = ['见习训练师', '初级训练师', '精英训练师', '渊行�
 
 /* ---------------- 存档 ---------------- */
 const SAVE_KEY = 'guangyuan3088_v1';
+const SAVE_VERSION = 2;
 let state = null;
+
+// 存档版本迁移：老档（v1 / 无版本号）补齐新字段后升级到当前版本。
+// 返回 false 表示不是可读的存档（坏档，或来自更新版本的存档）。
+function migrateSave(s) {
+  if (!s || typeof s !== 'object') return false;
+  const v = typeof s.v === 'number' ? s.v : 1;
+  if (v > SAVE_VERSION) return false;
+  if (v < 2) {
+    if (!s.corridor || typeof s.corridor !== 'object') s.corridor = { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 };
+    s.v = 2;
+  }
+  return true;
+}
 
 function newInstance(speciesId, level, isBoss = false) {
   const sp = SPECIES_MAP[speciesId];
@@ -155,7 +169,7 @@ function newInstance(speciesId, level, isBoss = false) {
 function newState() {
   const starter = newInstance('lumi', 1);
   return {
-    v: 1,
+    v: SAVE_VERSION,
     audio: { sound: true, sfxVol: 0.6, musicVol: 0.22 },
     trainerLv: 1, xp: 0, xpToNext: 24,
     crystals: 0, coins: 0,
@@ -167,7 +181,8 @@ function newState() {
     pickups: {},
     events: {},
     storySeen: [], tutorialSeen: [], achievements: [], createdAt: Date.now(),
-    daily: { date: '', done: false, wins: 0 }
+    daily: { date: '', done: false, wins: 0 },
+    corridor: { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 }
   };
 }
 
@@ -181,7 +196,7 @@ function loadState() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw);
-    if (!s || s.v !== 1) return null;
+    if (!migrateSave(s)) return null;
     if (!Array.isArray(s.collection) || !s.collection.every(isMon)) return null;
     if (!s.collection.length) return null;
     if (!s.collection.some((m) => m.uid === s.activeUid)) s.activeUid = s.collection[0].uid;
@@ -213,6 +228,13 @@ function loadState() {
     if (typeof s.daily.date !== 'string') s.daily.date = '';
     if (typeof s.daily.done !== 'boolean') s.daily.done = false;
     if (typeof s.daily.wins !== 'number') s.daily.wins = 0;
+    if (!s.corridor || typeof s.corridor !== 'object') s.corridor = { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 };
+    if (typeof s.corridor.week !== 'string') s.corridor.week = '';
+    s.corridor.best = Math.max(0, s.corridor.best | 0);
+    s.corridor.claimed = Math.max(0, s.corridor.claimed | 0);
+    s.corridor.bestEver = Math.max(0, s.corridor.bestEver | 0);
+    s.corridor.runs = Math.max(0, s.corridor.runs | 0);
+    s.v = SAVE_VERSION;
     s.zoneIdx = clamp(s.zoneIdx | 0, 0, ZONES.length - 1);
     s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0);
     s.coins = Math.max(0, s.coins | 0); s.crystals = Math.max(0, s.crystals | 0);
@@ -261,7 +283,8 @@ const ACHIEVEMENTS = [
   { id: 'evo-all', name: '八象全开', desc: '集齐 8 种进化形态。', reward: 40, check: () => Object.keys(EVOS).filter((id) => state.collection.some((m) => m.species === id && m.evo === true)).length >= Object.keys(EVOS).length },
   { id: 'lv10', name: '久经历练', desc: '训练师达到 Lv.10。', reward: 30, check: () => state.trainerLv >= 10 },
   { id: 'dex-all', name: '光渊全录', desc: '在图鉴中收录全部 8 种怪兽。', reward: 60, check: () => (state.dex || []).length >= SPECIES.length },
-  { id: 'rich', name: '小有积蓄', desc: '持有 200 金币。', reward: 20, check: () => state.coins >= 200 }
+  { id: 'rich', name: '小有积蓄', desc: '持有 200 金币。', reward: 20, check: () => state.coins >= 200 },
+  { id: 'corridor-10', name: '回廊行者', desc: '在光渊回廊中到达第 10 层。', reward: 30, check: () => ((state.corridor && state.corridor.bestEver) || 0) >= 10 }
 ];
 
 /* ---------------- 音效（WebAudio 程序化合成，零素材） ---------------- */
@@ -1021,7 +1044,11 @@ function openSheet(title, bodyHtml) {
   $('#sheetBody').innerHTML = bodyHtml;
   $('#modal').classList.remove('hidden');
 }
-function closeSheet() { $('#modal').classList.add('hidden'); }
+function closeSheet() {
+  $('#modal').classList.add('hidden');
+  // 回廊「继续 / 离开」弹窗被关掉（× / 点遮罩 / Esc）时按「带着奖励离开」处理，避免卡在已通关的战斗里
+  if (corridorResolve) { const r = corridorResolve; corridorResolve = null; r('leave'); }
+}
 
 /* ---------------- 弹窗：背包 / 补给站 ---------------- */
 function renderBagSheet() {
@@ -1109,11 +1136,16 @@ function renderGoalSheet() {
     + '<div class="card"><div class="row"><b>训练师</b><span class="muted">Lv.' + state.trainerLv + ' · ' + RANKS[Math.min(RANKS.length - 1, state.trainerLv >> 1)] + '</span></div>'
     + '<p class="muted" style="margin:8px 0 0">训练师等级由捕获与战斗经验提升，升级会回复全队并提高捕获率。</p></div>'
     + dailyCardHtml()
+    + corridorCardHtml()
     + '<div class="card"><div class="row"><b>打不过？</b><span class="pill light">训练师手册</span></div>'
     + '<p class="muted" style="margin:8px 0 10px;line-height:1.6">属性克制、束缚连招、换兽与练级技巧都在手册里，右下角「手册」随时可看。</p>'
     + '<button class="btn primary" id="goalGuideBtn">打开训练师手册</button></div>');
   $('#goalGuideBtn').onclick = renderGuideSheet;
   $('#goalDailyBtn').onclick = () => { closeSheet(); startDaily(); };
+  const cStart = document.getElementById('corridorStart');
+  if (cStart) cStart.onclick = () => { closeSheet(); startCorridor(); };
+  const cClaim = document.getElementById('corridorClaim');
+  if (cClaim) cClaim.onclick = () => { if (claimCorridorReward()) renderGoalSheet(); };
   const dc = document.getElementById('dailySprite');
   if (dc) { const di = dailyInfo(); drawMonsterOnCanvas(dc, di.species, 'down', false); }
 }
@@ -1129,6 +1161,155 @@ function dailyCardHtml() {
     + '<div class="muted" style="font-size:11px;margin-top:4px">奖励：金币 +' + info.reward.coins + ' · 水晶 +' + info.reward.crystals + ' · 凝胶 +' + info.reward.potions + '</div></div></div>'
     + '<p class="muted" style="margin:0 0 10px;line-height:1.6">由日期决定的裂隙投影，每天 0 点更换；不可捕获、不可撤退，击败即得奖励。</p>'
     + '<button class="btn primary" id="goalDailyBtn" ' + (info.done ? 'disabled' : '') + '>' + (info.done ? '今日已完成 · 明天再来' : '迎战 · 今日裂隙试炼') + '</button></div>';
+}
+
+/* ---------------- 光渊回廊 · 无尽层数 + 周常目标 ----------------
+   通关 B-03 后开放。每个自然周（周一 0 点起）按「周次 + 层数」哈希出一串固定的投影守卫：
+   从第 1 层起逐层挑战，层数越高投影越强；每通过一层回复全队 20% HP 并拿到回廊奖励。
+   每通过一层可选「继续深入」或「带着奖励离开」；全灭 / 撤退即结束本次挑战。
+   本周最佳层数达到 5 / 10 / 15 层可在任务面板领取周常奖励（每周一次，周一刷新）。 */
+const CORRIDOR_TIERS = [
+  { floor: 5, coins: 80, crystals: 6 },
+  { floor: 10, coins: 160, crystals: 12, potions: 3 },
+  { floor: 15, coins: 260, crystals: 20, potions: 4 }
+];
+let corridorRun = null;        // 当前回廊挑战 { floor: 正在打第几层 }；不在回廊中为 null
+let corridorResolve = null;    // 通关后「继续 / 离开」弹窗的 Promise resolve
+
+// ISO 周次（周一为一周开始）：如 2026-W53
+function weekStr() {
+  const d = new Date();
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;             // 周一=1 … 周日=7
+  t.setUTCDate(t.getUTCDate() + 4 - day);     // 移到本周四
+  const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  const wk = Math.ceil(((t - yearStart) / 86400000 + 1) / 7);
+  return t.getUTCFullYear() + '-W' + String(wk).padStart(2, '0');
+}
+function syncCorridorWeek() {
+  const c = state.corridor;
+  const w = weekStr();
+  if (c.week !== w) { c.week = w; c.best = 0; c.claimed = 0; }
+  return c;
+}
+function corridorInfo() {
+  const c = syncCorridorWeek();
+  return { week: c.week, unlocked: !!state.cleared, best: c.best, claimed: c.claimed, bestEver: c.bestEver || 0, runs: c.runs || 0, tiers: CORRIDOR_TIERS };
+}
+// 第 floor 层的投影守卫（由周次 + 层数决定，同一周内固定；纯计算，无副作用）
+function corridorEnemyDef(floor) {
+  const h = hashStr('corridor-' + weekStr() + '-' + floor);
+  const pool = floor <= 3 ? ['lumi', 'umbry', 'glint', 'shade']
+    : floor <= 7 ? ['glint', 'shade', 'mirus', 'noctis']
+    : ['mirus', 'noctis', 'solara', 'voidmaw'];
+  const species = pool[h % pool.length];
+  return { species, level: clamp(1 + Math.floor(floor * 0.7), 1, 30), hpMul: 1 + 0.03 * (floor - 1), atkMul: 1 + 0.015 * (floor - 1) };
+}
+function corridorEnemy(floor) {
+  const d = corridorEnemyDef(floor);
+  const en = newInstance(d.species, d.level, false);
+  en.name = '回廊投影 · ' + SPECIES_MAP[d.species].name;
+  en.corridor = true;
+  en.corridorFloor = floor;
+  en.maxHp = Math.round(en.maxHp * d.hpMul); en.hp = en.maxHp;
+  en.atk = Math.round(en.atk * d.atkMul);
+  return en;
+}
+function corridorNextFloor() {
+  if (!corridorRun) corridorRun = { floor: 0 };
+  corridorRun.floor++;
+  const en = corridorEnemy(corridorRun.floor);
+  enterBattle(en, false);
+  setLog('光渊回廊 · 第 ' + corridorRun.floor + ' 层：' + en.name + '（Lv.' + en.level + '）现身！');
+  return true;
+}
+function startCorridor() {
+  if (battleState.active) return false;
+  if (!state.cleared) { toast('通关 B-03 的终焉守卫后开放「光渊回廊」'); return false; }
+  syncCorridorWeek();
+  corridorRun = { floor: 0 };
+  state.corridor.runs = (state.corridor.runs || 0) + 1;
+  saveState();
+  return corridorNextFloor();
+}
+// 回廊每层通关：记最佳、发奖励、小回复 → 弹窗选择「继续深入 / 带着奖励离开」
+async function corridorFloorCleared(e) {
+  const floor = (corridorRun && corridorRun.floor) || e.corridorFloor || 1;
+  const c = syncCorridorWeek();
+  if (floor > c.best) c.best = floor;
+  if (floor > c.bestEver) c.bestEver = floor;
+  const bonus = { coins: 10 + floor * 3, crystals: floor % 5 === 0 ? 3 : 0 };
+  const got = grantReward(bonus);
+  // 通过一层的补给：全队回复 20% 最大 HP（倒下的不复活）
+  state.collection.forEach((m) => { if (m.hp > 0) m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.2)); });
+  checkAchievements();
+  saveState(); renderHud();
+  const nextDef = corridorEnemyDef(floor + 1);
+  const nextSp = SPECIES_MAP[nextDef.species];
+  openSheet('光渊回廊 · 第 ' + floor + ' 层 通过',
+    '<div class="card corridor-card"><div class="row"><b>本周最佳 第 ' + c.best + ' 层</b><span class="daily-tag">历史最深 第 ' + c.bestEver + ' 层</span></div>'
+    + '<p class="muted" style="margin:8px 0 0;line-height:1.7">回廊奖励：' + got + ' · 全队回复 20% HP</p>'
+    + '<p class="muted" style="margin:6px 0 0;line-height:1.7">下一层 第 ' + (floor + 1) + ' 层：' + nextSp.name + '（Lv.' + nextDef.level + '）</p></div>'
+    + '<div class="btn-row"><button class="btn primary" id="corridorNext">继续深入 · 第 ' + (floor + 1) + ' 层</button>'
+    + '<button class="btn" id="corridorLeave">带着奖励离开</button></div>');
+  $('#corridorNext').onclick = () => corridorChoose('next');
+  $('#corridorLeave').onclick = () => corridorChoose('leave');
+  const choice = await new Promise((resolve) => { corridorResolve = resolve; });
+  if (choice === 'next') { corridorNextFloor(); return; }
+  corridorRun = null;
+  endBattle();
+  toast('已离开光渊回廊 · 本周最佳 第 ' + c.best + ' 层', 2400);
+}
+// 回廊「继续 / 离开」选择（按钮 / 关闭弹窗共用）：返回是否确有选择在等
+function corridorChoose(kind) {
+  if (!corridorResolve) return false;
+  const r = corridorResolve; corridorResolve = null;
+  closeSheet();
+  r(kind === 'next' ? 'next' : 'leave');
+  return true;
+}
+// 结束回廊挑战（撤退 / 全灭）：清掉本次挑战进度，返回止步层数
+function endCorridorRun() {
+  if (!corridorRun) return 0;
+  const f = corridorRun.floor;
+  corridorRun = null;
+  return f;
+}
+function claimCorridorReward() {
+  const c = syncCorridorWeek();
+  let got = 0; const txt = [];
+  while (c.claimed < CORRIDOR_TIERS.length && c.best >= CORRIDOR_TIERS[c.claimed].floor) {
+    txt.push(grantReward(CORRIDOR_TIERS[c.claimed]));
+    c.claimed++; got++;
+  }
+  if (!got) { toast('暂无可领取的回廊周常奖励'); return false; }
+  sfx('levelup');
+  toast('已领取回廊周常奖励：' + txt.join(' · '), 2600);
+  checkAchievements(); saveState(); renderHud();
+  return true;
+}
+// 任务面板里的「光渊回廊」卡片
+function corridorCardHtml() {
+  if (!state.cleared) {
+    return '<div class="card corridor-card"><div class="row"><b><span class="daily-ic">廊</span>光渊回廊</b><span class="daily-tag">通关后开放</span></div>'
+      + '<p class="muted" style="margin:8px 0 0;line-height:1.6">通关 B-03 的终焉守卫后开放：无尽层数的投影守卫，每周一刷新周常目标与最佳纪录。</p></div>';
+  }
+  const info = corridorInfo();
+  const rows = CORRIDOR_TIERS.map((t, i) => {
+    const claimed = i < info.claimed;
+    const ok = !claimed && info.best >= t.floor;
+    const st = claimed ? '已领取' : ok ? '可领取' : '还差 ' + (t.floor - info.best) + ' 层';
+    return '<div class="corridor-tier' + (claimed ? ' done' : ok ? ' ok' : '') + '"><span class="ct-floor">第 ' + t.floor + ' 层</span>'
+      + '<span class="ct-rw">金币 ' + t.coins + ' · 水晶 ' + t.crystals + (t.potions ? ' · 凝胶 ' + t.potions : '') + '</span>'
+      + '<span class="ct-st">' + st + '</span></div>';
+  }).join('');
+  const claimable = CORRIDOR_TIERS.some((t, i) => i >= info.claimed && info.best >= t.floor);
+  return '<div class="card corridor-card"><div class="row"><b><span class="daily-ic">廊</span>光渊回廊</b><span class="daily-tag">周常 · 无尽</span></div>'
+    + '<p class="muted" style="margin:8px 0 0;line-height:1.6">本周最佳 <b>第 ' + info.best + ' 层</b> · 历史最深 第 ' + info.bestEver + ' 层 · 已挑战 ' + info.runs + ' 次</p>'
+    + '<div class="corridor-tiers">' + rows + '</div>'
+    + '<p class="muted" style="margin:8px 0 10px;line-height:1.6">逐层挑战：每过一层全队回复 20% HP 并拿奖励，可随时选择继续或离开；全灭 / 撤退结束本次挑战。周一 0 点刷新周常。</p>'
+    + '<div class="btn-row"><button class="btn primary" id="corridorStart">进入回廊 · 第 1 层</button>'
+    + '<button class="btn" id="corridorClaim" ' + (claimable ? '' : 'disabled') + '>' + (claimable ? '领取周常奖励' : '周常奖励') + '</button></div></div>';
 }
 
 function renderTeamSheet(edit = false) {
@@ -1283,7 +1464,8 @@ const GUIDE_TIPS = [
   { k: '练级', t: '训练师升级会全队回满并送 2 诱饵 + 1 凝胶；多打野生怪升级比硬磕首领效率高。' },
   { k: '补给', t: '每区有 3 个可拾取物：光尘结晶（水晶 +2）和补给箱（诱饵 +2），进新区域先绕着捡。' },
   { k: '凝胶', t: '急救凝胶回复约 45% HP，别等到丝血才用。' },
-  { k: '事件点', t: '每区有 2 个事件点（发光的 NPC 或石碑）：走近后点「探索」即可触发。NPC 对战奖励丰厚，石碑会给光尘记载与水晶。' }
+  { k: '事件点', t: '每区有 2 个事件点（发光的 NPC 或石碑）：走近后点「探索」即可触发。NPC 对战奖励丰厚，石碑会给光尘记载与水晶。' },
+  { k: '回廊', t: '通关 B-03 后开放「光渊回廊」：无尽层数、每周一刷新。每过一层回 20% HP 并拿金币，可继续或离开；本周最佳达到 5 / 10 / 15 层可在任务面板领周常奖励。' }
 ];
 function renderGuideSheet() {
   const z = zone(), bossSp = SPECIES_MAP[z.boss.id];
@@ -1653,7 +1835,7 @@ function renderBattleAll() {
   const e = b.enemy, a = b.ally;
   const eSp = SPECIES_MAP[e.species], aSp = SPECIES_MAP[a.species];
   $('#btlRound').textContent = '第 ' + b.round + ' 回合';
-  $('#btlField').textContent = zone().id + ' · ' + zone().name;
+  $('#btlField').textContent = e.corridor ? ('光渊回廊 · 第 ' + e.corridorFloor + ' 层') : (zone().id + ' · ' + zone().name);
   // 战斗提示条：首领战显示本区首领的克制属性；野生战显示当前敌人的属性与克制建议
   const guideTip = $('#btlTip');
   if (guideTip) {
@@ -1663,6 +1845,9 @@ function renderBattleAll() {
     } else if (b.enemy && b.enemy.daily) {
       const edim = eSp.dim, cdim = edim === 'light' ? 'dark' : 'light';
       guideTip.textContent = '裂隙试炼 · ' + DIMS[edim].name + '属性投影 → 用' + DIMS[cdim].name + '属性克制（×1.5）';
+    } else if (b.enemy && b.enemy.corridor) {
+      const edim = eSp.dim, cdim = edim === 'light' ? 'dark' : 'light';
+      guideTip.textContent = '光渊回廊 第 ' + e.corridorFloor + ' 层 · ' + DIMS[edim].name + '属性投影 → 用' + DIMS[cdim].name + '属性克制（×1.5）';
     } else if (b.isBoss) {
       const bz = zone(), bsp = SPECIES_MAP[bz.boss.id];
       const cdim = bsp.dim === 'light' ? 'dark' : 'light';
@@ -1686,7 +1871,7 @@ function renderBattleAll() {
   const eNameEl = $('#eName');
   if (eNameEl) eNameEl.title = '击败' + (e.name || eSp.name) + '可获得经验与金币';
   $('#aHpText').textContent = a.hp + '/' + a.maxHp;
-  if (e.isBoss) {
+  if (e.isBoss || e.corridor) {
     $('#eCap').style.width = '0%';
     $('#eCapText').textContent = '不可捕获';
   } else {
@@ -1710,7 +1895,7 @@ function stateTrainerBonus() {
 
 function currentCatchChance() {
   const b = battleState;
-  if (!b.active || b.enemy.isBoss) return 0;
+  if (!b.active || b.enemy.isBoss || b.enemy.corridor) return 0;
   const sp = SPECIES_MAP[b.enemy.species];
   return clamp(sp.catch * 100 * (1 + (1 - b.enemy.hp / b.enemy.maxHp) * 1.6) + b.capture + (state.trainerLv - 1) * 3 + (b.bind > 0 ? 10 : 0), 1, 95);
 }
@@ -1939,6 +2124,7 @@ async function doPlayerMove(idx) {
 async function doBait() {
   const b = battleState, e = b.enemy;
   if (e.isBoss) { setLog('首领级灵体不会回应诱饵！'); await sleep(700); renderBattleAll(); return; }
+  if (e.corridor) { setLog('回廊投影不会回应诱饵！'); await sleep(700); renderBattleAll(); return; }
   if (state.baits <= 0) { setLog('没有诱饵了。'); await sleep(500); return; }
   state.baits--;
   saveState(); renderHud();
@@ -2090,6 +2276,10 @@ async function handleEnemyDefeated() {
     endBattle();
     return;
   }
+  if (e.corridor) {
+    await corridorFloorCleared(e);
+    return;
+  }
   if (e.isBoss) {
     if (!state.bosses.includes(zone().id)) state.bosses.push(zone().id);
     if (zone().id === 'B-01' && state.zoneIdx < 1) { state.zoneIdx = 1; showStory(STORY_Z2); }
@@ -2128,7 +2318,9 @@ async function handleAllyFaint() {
     state.coins = Math.max(0, state.coins - 10);
     saveState(); renderHud();
     endBattle();
-    toast('队伍已回复，撤退成功（金币 -10）');
+    const cf = endCorridorRun();
+    if (cf) toast('回廊挑战结束 · 止步第 ' + cf + ' 层（金币 -10）', 2600);
+    else toast('队伍已回复，撤退成功（金币 -10）');
     // 首次战败：自动给出「打不过怎么办」指引
     if (!state.tutorialSeen.includes('firstDefeat')) {
       state.tutorialSeen.push('firstDefeat');
@@ -2164,6 +2356,8 @@ function retreatBattle() {
   sfx('retreat');
   setLog('你带着队伍撤退了。');
   endBattle();
+  const cf = endCorridorRun();
+  if (cf) toast('已离开光渊回廊 · 止步第 ' + cf + ' 层', 2200);
   retreating = false;
 }
 
@@ -2252,6 +2446,8 @@ if (/[?&]dev=1\b/.test(location.search)) {
     // 供仿真测试使用的确定性入口（?dev=1 才暴露）
     getCatchChance: currentCatchChance, calcDamage, statStage,
     doPlayerMove, doBait, doHeal, doSwap, enemyTurn, retreatBattle,
+    corridorInfo, startCorridor, corridorNextFloor, corridorEnemy, corridorEnemyDef, corridorChoose,
+    claimCorridorReward, weekStr, migrateSave, SAVE_VERSION,
     get audio() { return AudioFX; }, sfx,
     get gy3d() { return window.__GY3D || null; },
     getZone() { return zone(); }, newState,

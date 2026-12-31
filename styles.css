@@ -458,3 +458,22 @@ body,#app,.hud,.action-bar,.battle,.sheet,.ending{font-family:"Songti SC","STSon
 #battle.battle3d .arena{justify-content:flex-start;gap:4px}
 #battle.battle3d .sprite-wrap{display:none}
 #battle.battle3d .btl-tip,#battle.battle3d .btl-log,#battle.battle3d .btl-control{position:relative;z-index:2}
+
+/* ================================================================
+ * 光渊回廊（阶段 9）：任务面板卡片 + 周常档位
+ * ================================================================ */
+.corridor-card{border-color:rgba(122,164,255,.45)!important;background:linear-gradient(180deg,rgba(18,24,44,.78),rgba(14,12,20,.86))!important}
+.corridor-card .daily-ic{display:inline-block;width:28px;height:28px;border-radius:50%;border:1px solid #8fb6ff;color:#bcd4ff;text-align:center;line-height:26px;margin-right:8px}
+.corridor-tiers{margin:8px 0 0;display:flex;flex-direction:column;gap:4px}
+.corridor-tier{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:11px;line-height:1.4;padding:4px 8px;border:1px solid rgba(255,255,255,.08);border-radius:6px;background:rgba(0,0,0,.18)}
+.corridor-tier .ct-floor{flex:0 0 auto;color:#e8c07a;font-weight:600}
+.corridor-tier .ct-rw{flex:1;min-width:0;color:var(--muted);white-space:normal}
+.corridor-tier .ct-st{flex:0 0 auto;color:var(--muted)}
+.corridor-tier.ok{border-color:rgba(232,192,122,.55);background:rgba(60,44,20,.35)}
+.corridor-tier.ok .ct-st{color:#e8c07a}
+.corridor-tier.done{opacity:.55}
+.corridor-tier.done .ct-st{color:#8fd6a0}
+@media (max-width:640px){
+  .corridor-tier{flex-wrap:wrap;gap:2px 8px}
+  .corridor-tier .ct-rw{flex-basis:100%;order:3}
+}
