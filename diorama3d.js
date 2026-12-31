@@ -1419,7 +1419,17 @@ function createDiorama() {
   let exploreDistNow = 0;
   function applyCamera() {
     // 战斗 3D：镜头由 updateBattleCamera 驱动
-    if (battle3d.active) { camera.position.copy(bcam.pos); camera.lookAt(bcam.look); return; }
+    if (battle3d.active) {
+      camera.position.copy(bcam.pos);
+      if (battleShake > 0.001) {
+        // 受击震动：在基准机位上叠加短促抖动（衰减见 tick）
+        camera.position.x += (Math.random() - 0.5) * battleShake;
+        camera.position.y += (Math.random() - 0.5) * battleShake * 0.7;
+        camera.position.z += (Math.random() - 0.5) * battleShake;
+      }
+      camera.lookAt(bcam.look);
+      return;
+    }
     const want = orbit.baseDist * (orbit.zoom || 1);
     const pitch = 0.84; // 约 48° 俯视：拉近后角色与细节都在画面里
     let dist = want;
@@ -1646,33 +1656,277 @@ function createDiorama() {
     battle3d.anims.push(Object.assign({ who, kind, dur: dur || 0.5, t: 0 }, extra || {}));
   }
 
-  // 战斗事件 → 骨骼/根节点动作（game.js 的 b3d() 调用）
-  function battleEvent(kind) {
+  // 战斗事件 → 骨骼/根节点动作 + 3D 技能特效（game.js 的 b3d() 调用，opts 带技能属性）
+  function battleEvent(kind, opts) {
     if (!battle3d.active) return;
+    opts = opts || {};
     const accent = THEMES[zoneKey]?.accent ?? 0x9fe6ff;
     const eX = battle3d.enemyPos.x, eZ = battle3d.enemyPos.z;
     const aX = battle3d.allyPos.x, aZ = battle3d.allyPos.z;
     switch (kind) {
-      case 'allyAttack': pushBattleAnim('ally', 'lunge', 0.58, { dist: 1.25, hitAt: 0.72 }); break;
-      case 'enemyAttack': pushBattleAnim('enemy', 'lunge', 0.62, { dist: 1.15, hitAt: 0.8 }); break;
-      case 'enemyHit': pushBattleAnim('enemy', 'hit', 0.42); break;
-      case 'allyHit': pushBattleAnim('ally', 'hit', 0.42); break;
-      case 'bind': pushBattleAnim('enemy', 'bound', 0.9); fireRing(eX, eZ, 0x9fd3dc, false); break;
-      case 'enemyBound': pushBattleAnim('enemy', 'bound', 0.7); break;
-      case 'buff': pushBattleAnim('ally', 'buff', 0.55); fireRing(aX, aZ, accent, false); break;
-      case 'debuff': pushBattleAnim('enemy', 'debuff', 0.55); break;
-      case 'enemyBuff': pushBattleAnim('enemy', 'buff', 0.55); fireRing(eX, eZ, accent, false); break;
-      case 'heal': pushBattleAnim('ally', 'heal', 0.6); fireRing(aX, aZ, 0x8fd6a0, false); break;
+      case 'allyAttack': pushBattleAnim('ally', 'lunge', 0.58, { dist: 1.25, hitAt: 0.72 }); fxCast('ally', opts.type || '', opts); break;
+      case 'enemyAttack': pushBattleAnim('enemy', 'lunge', 0.62, { dist: 1.15, hitAt: 0.8 }); fxCast('enemy', opts.type || '', opts); break;
+      case 'enemyHit': pushBattleAnim('enemy', 'hit', 0.42); fxImpact('enemy', opts); break;
+      case 'allyHit': pushBattleAnim('ally', 'hit', 0.42); fxImpact('ally', opts); break;
+      case 'bind': pushBattleAnim('enemy', 'bound', 0.9); fireRing(eX, eZ, 0x9fd3dc, false); fxSwirl(eX, eZ, 0x9fd3dc, 10); break;
+      case 'enemyBound': pushBattleAnim('enemy', 'bound', 0.7); fxSwirl(eX, eZ, 0x9fd3dc, 6); break;
+      case 'buff': pushBattleAnim('ally', 'buff', 0.55); fireRing(aX, aZ, accent, false); fxRise(aX, aZ, accent, 10); break;
+      case 'debuff': pushBattleAnim('enemy', 'debuff', 0.55); fxMist(eX, eZ, 0x8a6fd0, 12); break;
+      case 'enemyBuff': pushBattleAnim('enemy', 'buff', 0.55); fireRing(eX, eZ, accent, false); fxRise(eX, eZ, accent, 10); break;
+      case 'heal': pushBattleAnim('ally', 'heal', 0.6); fireRing(aX, aZ, 0x8fd6a0, false); fxRise(aX, aZ, 0x8fd6a0, 12); break;
       case 'miss': pushBattleAnim('enemy', 'dodge', 0.4); break;
       case 'allyDodge': pushBattleAnim('ally', 'dodge', 0.4); break;
       case 'bait': pushBattleAnim('ally', 'lunge', 0.45, { dist: 0.45, hitAt: 0.5 }); pushBattleAnim('enemy', 'bait', 0.55); break;
       case 'baitFail': pushBattleAnim('enemy', 'bait', 0.5); break;
-      case 'capture': pushBattleAnim('enemy', 'capture', 0.8, { hold: true }); fireRing(eX, eZ, 0xffe08a, true); break;
-      case 'enemyFaint': battle3d.enemyDead = true; pushBattleAnim('enemy', 'faint', 0.85, { hold: true }); fireRing(eX, eZ, accent, true); break;
-      case 'allyFaint': pushBattleAnim('ally', 'faint', 0.85, { hold: true }); break;
-      case 'swap': pushBattleAnim('ally', 'appear', 0.45); fireRing(aX, aZ, accent, false); break;
+      case 'capture': pushBattleAnim('enemy', 'capture', 0.8, { hold: true }); fireRing(eX, eZ, 0xffe08a, true); fxSwirl(eX, eZ, 0xffe08a, 12); break;
+      case 'enemyFaint': battle3d.enemyDead = true; pushBattleAnim('enemy', 'faint', 0.85, { hold: true }); fireRing(eX, eZ, accent, true); fxBurst(eX, 0.9, eZ, accent, 22, { speed: 3.0, size: 0.5 }); break;
+      case 'allyFaint': pushBattleAnim('ally', 'faint', 0.85, { hold: true }); fxBurst(aX, 0.7, aZ, 0x8fd6a0, 14, { speed: 2.2, size: 0.4 }); break;
+      case 'swap': pushBattleAnim('ally', 'appear', 0.45); fireRing(aX, aZ, accent, false); fxRise(aX, aZ, accent, 8); break;
       default: break;
     }
+  }
+
+  /* ---------------- 阶段 11：战斗 / 技能特效动画（3D Sprite 粒子池） ---------------- */
+  let battleShake = 0;    // 受击镜头震动（衰减）
+  let battleFlash = 0;    // 命中瞬间 battleGlow 增亮（衰减）
+  const fxAfterQ = [];    // 延时触发队列（同一次出手内的先后顺序）
+  function fxAfter(t, fn) { fxAfterQ.push({ t, fn }); }
+
+  function fxCanvasTex(size, draw) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    draw(c.getContext('2d'), size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const fxTexGlow = fxCanvasTex(64, (g, s) => {
+    const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    grd.addColorStop(0, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.3, 'rgba(255,255,255,0.8)');
+    grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grd; g.fillRect(0, 0, s, s);
+  });
+  const fxTexStar = fxCanvasTex(64, (g, s) => {
+    g.translate(s / 2, s / 2);
+    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 ? s * 0.09 : s * 0.46;
+      const a = i * Math.PI / 4 - Math.PI / 2;
+      g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    g.closePath(); g.fill();
+    const grd = g.createRadialGradient(0, 0, 0, 0, 0, s * 0.2);
+    grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grd; g.beginPath(); g.arc(0, 0, s * 0.2, 0, Math.PI * 2); g.fill();
+  });
+  const fxTexSlash = fxCanvasTex(64, (g, s) => {
+    g.translate(s / 2, s / 2);
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(255,255,255,0.95)';
+    g.lineWidth = s * 0.12;
+    g.beginPath(); g.arc(0, 0, s * 0.3, -1.05, 1.05); g.stroke();
+    g.lineWidth = s * 0.05;
+    g.beginPath(); g.arc(0, 0, s * 0.4, -0.85, 0.85); g.stroke();
+  });
+
+  const FX_N = 96;
+  const fxPool = [];
+  for (let i = 0; i < FX_N; i++) {
+    const mat = new THREE.SpriteMaterial({ map: fxTexGlow, color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+    const spr = new THREE.Sprite(mat);
+    spr.visible = false; spr.frustumCulled = false;
+    world.add(spr);
+    fxPool.push({ spr, mat, on: false, mode: 0, t: 0, life: 0, vx: 0, vy: 0, vz: 0, grav: 0, drag: 0, s0: 0.3, s1: 0.05, op: 1, rot: 0, rotV: 0, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, arc: 0, trail: 0, trailT: 0 });
+  }
+  function fxAlloc() {
+    for (const p of fxPool) if (!p.on) return p;
+    return fxPool[(Math.random() * FX_N) | 0];
+  }
+  function fxSetTex(p, tex) { if (p.mat.map !== tex) { p.mat.map = tex; p.mat.needsUpdate = true; } }
+
+  // 普通粒子：从 (x,y,z) 出发，带初速度、重力、阻尼，缩放 s0→s1，透明度渐隐
+  function fxParticle(o) {
+    const p = fxAlloc();
+    p.on = true; p.mode = 0; p.t = 0; p.life = o.life || 0.4;
+    p.spr.position.set(o.x, o.y, o.z);
+    p.vx = o.vx || 0; p.vy = o.vy || 0; p.vz = o.vz || 0;
+    p.grav = o.grav || 0; p.drag = o.drag || 0;
+    p.s0 = o.s0 ?? 0.3; p.s1 = o.s1 ?? 0.02; p.op = o.op ?? 1;
+    p.rot = o.rot || 0; p.rotV = o.rotV || 0;
+    fxSetTex(p, o.tex || fxTexGlow);
+    p.mat.color.setHex(o.color ?? 0xffffff);
+    p.mat.opacity = p.op; p.mat.rotation = p.rot;
+    p.spr.scale.setScalar(p.s0); p.spr.visible = true;
+    return p;
+  }
+  // 一次性闪光（原地放大 + 渐隐）
+  function fxFlash(x, y, z, color, size = 1.5, life = 0.3) {
+    const p = fxAlloc();
+    p.on = true; p.mode = 2; p.t = 0; p.life = life;
+    p.spr.position.set(x, y, z);
+    p.s0 = size * 0.35; p.s1 = size; p.op = 0.95;
+    p.rot = Math.random() * Math.PI; p.rotV = (Math.random() - 0.5) * 2.4;
+    fxSetTex(p, fxTexStar);
+    p.mat.color.setHex(color); p.mat.opacity = 0.95; p.mat.rotation = p.rot;
+    p.spr.scale.setScalar(p.s0); p.spr.visible = true;
+  }
+  // 投射物：从 (x0,y0,z0) 到 (x1,y1,z1) 沿抛物线飞，可拖尾
+  function fxShot(o) {
+    const p = fxAlloc();
+    p.on = true; p.mode = 1; p.t = 0; p.life = o.dur || 0.42;
+    p.x0 = o.x0; p.y0 = o.y0; p.z0 = o.z0; p.x1 = o.x1; p.y1 = o.y1; p.z1 = o.z1;
+    p.arc = o.arc ?? 0.4; p.s0 = o.size || 0.6; p.s1 = p.s0 * 1.15; p.op = 1;
+    p.trail = o.trail || 0; p.trailT = 0;
+    fxSetTex(p, o.tex || fxTexGlow);
+    p.mat.color.setHex(o.color ?? 0xffffff); p.mat.opacity = 1; p.mat.rotation = o.rot || 0;
+    p.spr.position.set(o.x0, o.y0, o.z0); p.spr.scale.setScalar(p.s0); p.spr.visible = true;
+    return p;
+  }
+  // 斩击：在目标处连闪 3 道弧光
+  function fxSlash(x, y, z, color) {
+    for (let i = 0; i < 3; i++) {
+      fxAfter(i * 0.05, () => {
+        const p = fxAlloc();
+        p.on = true; p.mode = 2; p.t = 0; p.life = 0.26;
+        p.spr.position.set(x + (Math.random() - 0.5) * 0.35, y + (Math.random() - 0.5) * 0.35, z + (Math.random() - 0.5) * 0.35);
+        p.s0 = 0.8; p.s1 = 2.1; p.op = 0.95;
+        p.rot = -0.9 + i * 0.5 + (Math.random() - 0.5) * 0.3; p.rotV = (i % 2 ? -1 : 1) * 1.3;
+        fxSetTex(p, fxTexSlash);
+        p.mat.color.setHex(color); p.mat.opacity = 0.95; p.mat.rotation = p.rot;
+        p.spr.scale.setScalar(p.s0); p.spr.visible = true;
+      });
+    }
+  }
+  function fxBurst(x, y, z, color, n = 14, o = {}) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const el = (Math.random() - 0.3) * (o.spread ?? 1.1);
+      const sp = (o.speed ?? 2.5) * (0.35 + Math.random() * 0.9);
+      fxParticle({
+        x, y, z, color,
+        vx: Math.cos(a) * Math.cos(el) * sp, vy: Math.sin(el) * sp + (o.up ?? 0.8), vz: Math.sin(a) * Math.cos(el) * sp,
+        life: (o.life ?? 0.45) * (0.65 + Math.random() * 0.6),
+        s0: (o.size ?? 0.4) * (0.55 + Math.random() * 0.75), s1: 0.02,
+        grav: o.grav ?? 3.4, drag: 2.2, op: 1,
+        tex: Math.random() < 0.3 ? fxTexStar : fxTexGlow,
+      });
+    }
+  }
+  function fxRise(x, z, color, n = 10, spread = 0.7) {
+    for (let i = 0; i < n; i++) {
+      fxParticle({
+        x: x + (Math.random() - 0.5) * spread * 2, y: 0.12 + Math.random() * 0.4, z: z + (Math.random() - 0.5) * spread * 2,
+        vx: (Math.random() - 0.5) * 0.25, vy: 1.2 + Math.random() * 1.1, vz: (Math.random() - 0.5) * 0.25,
+        life: 0.55 + Math.random() * 0.35, s0: 0.3 + Math.random() * 0.2, s1: 0.03,
+        grav: -0.25, drag: 0.4, op: 0.95, color, tex: Math.random() < 0.4 ? fxTexStar : fxTexGlow,
+      });
+    }
+  }
+  function fxMist(x, z, color, n = 12) {
+    for (let i = 0; i < n; i++) {
+      fxParticle({
+        x: x + (Math.random() - 0.5) * 1.3, y: 1.3 + Math.random() * 0.9, z: z + (Math.random() - 0.5) * 1.3,
+        vx: (Math.random() - 0.5) * 0.35, vy: -0.5 - Math.random() * 0.5, vz: (Math.random() - 0.5) * 0.35,
+        life: 0.5 + Math.random() * 0.35, s0: 0.45 + Math.random() * 0.3, s1: 0.05,
+        grav: 0.3, drag: 0.3, op: 0.85, color, tex: fxTexGlow,
+      });
+    }
+  }
+  function fxSwirl(x, z, color, n = 10) {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.3;
+      const r = 0.85 + Math.random() * 0.3;
+      fxParticle({
+        x: x + Math.cos(a) * r, y: 0.35 + Math.random() * 0.7, z: z + Math.sin(a) * r,
+        vx: -Math.sin(a) * 1.5, vy: 0.5, vz: Math.cos(a) * 1.5,
+        life: 0.5 + Math.random() * 0.25, s0: 0.32, s1: 0.04, grav: 0, drag: 1.2, op: 0.95, color,
+        tex: Math.random() < 0.35 ? fxTexStar : fxTexGlow,
+      });
+    }
+  }
+  // 按技能属性出手：光=星芒弹道，暗=延迟斩击，精神=三连光点
+  function fxCast(who, type, opts) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    const to = who === 'ally' ? battle3d.enemyPos : battle3d.allyPos;
+    const dur = who === 'ally' ? 0.42 : 0.5;
+    const col = type === 'light' ? 0xffe08a : type === 'dark' ? 0xb07cff : 0x9fd3dc;
+    if (type === 'light') {
+      fxFlash(from.x, 0.95, from.z, col, 1.1, 0.28);
+      fxShot({ x0: from.x, y0: 0.95, z0: from.z, x1: to.x, y1: 1.0, z1: to.z, dur, arc: 0.5, size: 0.8, color: col, tex: fxTexStar, trail: 0.03 });
+      fxShot({ x0: from.x, y0: 0.8, z0: from.z, x1: to.x, y1: 0.9, z1: to.z, dur: dur * 1.05, arc: 0.9, size: 0.35, color: 0xfff2c0, tex: fxTexGlow });
+    } else if (type === 'dark') {
+      fxFlash(from.x, 0.95, from.z, col, 0.9, 0.25);
+      fxAfter(Math.max(0.05, dur - 0.16), () => fxSlash(to.x, 0.95, to.z, col));
+    } else if (type === 'psychic') {
+      fxFlash(from.x, 0.95, from.z, col, 0.8, 0.25);
+      for (let i = 0; i < 3; i++) {
+        fxShot({ x0: from.x, y0: 0.95, z0: from.z, x1: to.x, y1: 1.0, z1: to.z, dur: dur + i * 0.03, arc: 0.3 + i * 0.25, size: 0.32, color: col, tex: fxTexGlow, trail: 0.035 });
+      }
+    }
+  }
+  // 命中瞬间：闪光 + 火花 + 地面冲击环 + 镜头震动 + 光源增亮（暴击/克制时更大）
+  function fxImpact(who, opts) {
+    const p = who === 'enemy' ? battle3d.enemyPos : battle3d.allyPos;
+    const type = opts.type || '';
+    const col = type === 'light' ? 0xffe08a : type === 'dark' ? 0xb07cff : type === 'psychic' ? 0x9fd3dc : 0xffe08a;
+    const big = (opts.eff || 1) > 1;
+    fxFlash(p.x, 1.0, p.z, col, big ? 2.4 : 1.7, 0.3);
+    fxBurst(p.x, 1.0, p.z, col, big ? 22 : 14, { speed: big ? 3.3 : 2.5, size: big ? 0.5 : 0.4, up: 0.9 });
+    fireRing(p.x, p.z, col, big);
+    battleShake = Math.max(battleShake, big ? 0.24 : 0.13);
+    battleFlash = Math.max(battleFlash, big ? 1.8 : 1.0);
+    if (opts.drain) {
+      const other = who === 'enemy' ? battle3d.allyPos : battle3d.enemyPos;
+      for (let i = 0; i < 4; i++) fxAfter(i * 0.05, () => fxShot({ x0: p.x, y0: 0.95, z0: p.z, x1: other.x, y1: 0.95, z1: other.z, dur: 0.3, arc: 0.12, size: 0.36, color: 0x8fd6a0, tex: fxTexGlow }));
+    }
+  }
+  function fxUpdate(dt) {
+    for (let i = fxAfterQ.length - 1; i >= 0; i--) {
+      fxAfterQ[i].t -= dt;
+      if (fxAfterQ[i].t <= 0) { const f = fxAfterQ[i].fn; fxAfterQ.splice(i, 1); if (battle3d.active) f(); }
+    }
+    for (const p of fxPool) {
+      if (!p.on) continue;
+      p.t += dt;
+      const u = p.t / p.life;
+      if (u >= 1) { p.on = false; p.spr.visible = false; continue; }
+      if (p.mode === 1) {
+        const e = u * u * (3 - 2 * u);
+        const x = p.x0 + (p.x1 - p.x0) * e, z = p.z0 + (p.z1 - p.z0) * e;
+        const y = p.y0 + (p.y1 - p.y0) * e + Math.sin(Math.PI * e) * p.arc;
+        p.spr.position.set(x, y, z);
+        p.spr.scale.setScalar(p.s0 * (0.7 + 0.5 * Math.sin(Math.PI * Math.min(1, u * 1.4))));
+        p.mat.opacity = Math.min(1, u * 8) * (1 - u * u * 0.5);
+        if (p.trail) {
+          p.trailT -= dt;
+          if (p.trailT <= 0) {
+            p.trailT = p.trail;
+            fxParticle({ x, y, z, vx: (Math.random() - 0.5) * 0.5, vy: (Math.random() - 0.5) * 0.5, vz: (Math.random() - 0.5) * 0.5, life: 0.22, s0: 0.24, s1: 0.01, drag: 1.5, grav: 0, op: 0.8, color: p.mat.color.getHex(), tex: fxTexGlow });
+          }
+        }
+      } else if (p.mode === 2) {
+        const e = 1 - Math.pow(1 - u, 3);
+        p.spr.scale.setScalar(p.s0 + (p.s1 - p.s0) * e);
+        p.mat.opacity = p.op * (1 - u);
+        p.mat.rotation = p.rot + p.rotV * p.t;
+      } else {
+        p.vx *= Math.max(0, 1 - p.drag * dt);
+        p.vy *= Math.max(0, 1 - p.drag * dt);
+        p.vz *= Math.max(0, 1 - p.drag * dt);
+        p.vy -= p.grav * dt;
+        p.spr.position.x += p.vx * dt; p.spr.position.y += p.vy * dt; p.spr.position.z += p.vz * dt;
+        const s = p.s0 + (p.s1 - p.s0) * u;
+        p.spr.scale.setScalar(s);
+        p.mat.opacity = p.op * (1 - u * u);
+      }
+    }
+  }
+  function fxClear() {
+    fxAfterQ.length = 0;
+    for (const p of fxPool) { p.on = false; p.spr.visible = false; }
+    battleShake = 0; battleFlash = 0;
   }
 
   // 战斗镜头：从训练师身后斜上方看向敌方；画面中上留给角色、下方留给操作区
@@ -1817,7 +2071,7 @@ function createDiorama() {
       g.rotation.set(0, Math.atan2(-battle3d.dirX, -battle3d.dirZ) + espin, erz);
       g.scale.setScalar(base * esc);
       battleGlow.position.set(g.position.x, 0.95 + eoy, g.position.z);
-      battleGlow.intensity = battle3d.enemyDead ? 0.35 : 1.1 + Math.sin(elapsed * 2.4) * 0.28;
+      battleGlow.intensity = battle3d.enemyDead ? 0.35 : 1.1 + Math.sin(elapsed * 2.4) * 0.28 + battleFlash;
     }
     if (pet) {
       pet.position.set(battle3d.allyPos.x + aox, 0.42 + aoy, battle3d.allyPos.z + aoz);
@@ -1889,6 +2143,7 @@ function createDiorama() {
       battle3d.active = true;
       battle3d.enemyIsBoss = !!(b && b.isBoss);
       battle3d.anims = [];
+      fxClear();
       battle3d.enemyRef = (b && b.enemy) || null;
       layoutBattle();
       createBattleEnemy((b && b.enemy && b.enemy.species) || 'lumi', battle3d.enemyIsBoss);
@@ -1908,6 +2163,7 @@ function createDiorama() {
       battle3d.active = false;
       battle3d.anims = [];
       battle3d.enemyRef = null;
+      fxClear();
       removeBattleEnemy();
       if (pet) { pet.scale.setScalar(1); pet.rotation.z = 0; }
       if (bEl) bEl.classList.remove('battle3d');
@@ -2302,6 +2558,8 @@ function createDiorama() {
     const dt = Math.min(0.05, clock.getDelta());
     elapsed += dt;
     if (camReturn > 0) camReturn = Math.max(0, camReturn - dt / 0.55);
+    if (battleShake > 0) battleShake = Math.max(0, battleShake - dt * 0.6);
+    if (battleFlash > 0) battleFlash = Math.max(0, battleFlash - dt * 5);
 
     // —— 移动：键盘 + 点击目标 ——
     let mx = 0, mz = 0;
@@ -2627,6 +2885,7 @@ function createDiorama() {
       s.mesh.scale.setScalar(0.6 + p * 1.6);
       if (s.life <= 0) s.mesh.visible = false;
     }
+    fxUpdate(dt);
     if (zoneFlashLife > 0) {
       zoneFlashLife -= dt;
       const p = 1 - Math.max(0, zoneFlashLife) / 0.9;
@@ -2750,6 +3009,7 @@ function createDiorama() {
     setBattle,
     battleEvent,
     get battle3d() { return { active: battle3d.active, species: battle3d.enemySpecies, enemyDead: battle3d.enemyDead, anims: battle3d.anims.map((a) => a.who + ':' + a.kind) }; },
+    fxActive() { let n = 0; for (const p of fxPool) if (p.on) n++; return n; },
     setPet(speciesId, evolved) { if (speciesId) { petForced = { species: speciesId, evolved: !!evolved }; createPet(speciesId, !!evolved); } },
     clearPet() { petForced = null; },
     get petSpecies() { return { species: petSpecies, evolved: petEvolved }; },

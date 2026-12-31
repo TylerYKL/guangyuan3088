@@ -2014,7 +2014,7 @@ async function enemyTurn() {
   }
   setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』使用了 ' + mv.name + '！');
   sfx('attack', mv.type);
-  b3d('enemyAttack');
+  b3d('enemyAttack', { type: mv.type, power: mv.power || 0, name: mv.name });
   await sleep(500);
   if (mv.type === 'utility') {
     if (mv.buff) { e.stages[mv.buff.stat] = clamp(e.stages[mv.buff.stat] + mv.buff.steps, -3, 3); setLog('敌方' + (mv.buff.stat === 'atk' ? '攻击' : '防御') + '提升了！'); }
@@ -2028,7 +2028,7 @@ async function enemyTurn() {
   const { dmg, eff } = calcDamage(e, a, mv);
   a.hp = Math.max(0, a.hp - dmg);
   fx('ally', 'hit');
-  b3d('allyHit');
+  b3d('allyHit', { eff, dmg, type: mv.type });
   trainerReaction('hurt');
   sfx('hurt');
   setLog('对 ' + monName(a) + ' 造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
@@ -2062,7 +2062,7 @@ async function doPlayerMove(idx) {
   sfx('attack', mv.type);
   trainerReaction('strike');
   stageFx.beam();
-  b3d('allyAttack');
+  b3d('allyAttack', { type: mv.type, power: mv.power || 0, name: mv.name, cost: mv.cost || 0 });
   await sleep(420);
 
   let skipEnemy = false;
@@ -2099,7 +2099,7 @@ async function doPlayerMove(idx) {
       e.hp = Math.max(0, e.hp - dmg);
       fx('enemy', 'burst');
       sfx('hit');
-      b3d('enemyHit');
+      b3d('enemyHit', { eff, dmg, type: mv.type, drain: !!mv.drain });
       setLog('造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
       if (mv.drain) { a.hp = Math.min(a.maxHp, a.hp + Math.round(dmg * mv.drain)); b3d('heal'); }
     }

@@ -1,6 +1,6 @@
 # 光渊纪元 · 3088 — 开发计划与建议
 
-> 记录日期：2026-12-31。状态：**阶段 0–6 全部完成；阶段 7 · 骨骼蒙皮改造已完成 ✅；阶段 8 · 战斗 3D 化已完成 ✅；阶段 9 · 光渊回廊 + 存档版本迁移已完成 ✅；阶段 10 · 地图扩大 + 四角建筑已完成 ✅**。
+> 记录日期：2026-12-31。状态：**阶段 0–6 全部完成；阶段 7 · 骨骼蒙皮改造已完成 ✅；阶段 8 · 战斗 3D 化已完成 ✅；阶段 9 · 光渊回廊 + 存档版本迁移已完成 ✅；阶段 10 · 地图扩大 + 四角建筑已完成 ✅；阶段 11 · 战斗技能 3D 特效动画已完成 ✅**。
 
 ## 当前状态与目标
 
@@ -85,6 +85,12 @@
 - 依据：用户 m02242「接下来把地图做大，添加建筑」。
 - 验收：`node --check diorama3d.js / game.js / sw.js` 通过；三区截图（四栋建筑 + 名牌 + 灯柱）；`walkable` 建筑中心/灯柱 false、事件点/新拾取点 true；WASD 撞建筑沿边滑动；点击寻路 (0,3)→(8.6,2.4) 绕柱到达；`nearbyEvent` → B-01-npc / B-01-stele；拾取 d 水晶 4→6、e 诱饵 3→5；建筑旁开战镜头正常；390×844 手机 iframe 探索/战斗正常；rAF 1.5s 75fps（tris 4.1 万 / calls 221）；console error 0；SW 缓存 `guangyuan3088-v7`。
 - 验收记录（2026-12-31，`?dev=1&nosw=1`，8132）：`walkable(9.7,0)` 等 true、建筑中心 false；W 撞墙从 (−9.7,−5.0) 滑到 (−7.34,−5.77) 停在建筑外；PATHTEST trail (1.7,2.8)→(3.4,2.6)→(5.1,2.4)→(6.8,2.3)→(8.5,2.3)；B-01/B-02/B-03 截图正常；战斗 cam (2.55,3.26,6.20)、建筑旁 cam (−10.60,5.69,−6.46)；手机 iframe MOB 390×844、MOBB 战斗正常；tris 4.1–4.7 万 calls 198–305。
+
+### 阶段 11 · 战斗技能 3D 特效动画（已完成 ✅）
+- 内容：`diorama3d.js` 新增 96 个 Sprite 粒子池（CanvasTexture：光晕 / 星芒 / 斩击弧光，AdditiveBlending，不增删灯光不动材质数）与三类特效模式（自由粒子 / 抛物线投射物 + 拖尾 / 原地闪光）；`battleEvent(kind, opts)` 按 `opts.type`（light/dark/psychic）与 `opts.eff/dmg/drain` 选特效：光=星芒双弹道、暗=延迟三连斩击弧光、精神=三连光点、命中=闪光+火花爆发+地面冲击环+受击镜头震动（battleShake）+battleGlow 增亮（battleFlash），克制（eff>1）加倍；buff/debuff/heal 上浮光点 / 下坠暗雾 / 回复绿光，束缚/捕获粒子环绕，倒下爆发粒子，drain 绿色回流弹道；`fxAfter` 延时队列随战斗结束清空，`setBattle(false)` 时 `fxClear()`。
+- 依据：用户 m02891「战斗和技能的特效，使用动画」。
+- 验收：`node --check diorama3d.js / game.js` 通过；`node tools/simulate.js 300` 与基线一致（balanced 93% / expert 92.7%，本次纯视觉零数值改动）；浏览器 `?dev=1&nosw=1`（8132）真实战斗：`doPlayerMove` 出手瞬间 fxActive 8（出手）→ 27（命中，anims ally:lunge + enemy:hit）→ 动画结束归零；手动批量触发 13 类事件峰值 89 粒子（< 96 池上限）1.2s 内全部自然回收；捕获特效（缩小消失 + 金色环绕 + 大冲击环）截图确认；撤退后 battle/b3d/fx 全部归零、`#app` 类名清空；console error 0。
+- 注意：Service Worker 缓存名升到 `guangyuan3088-v8`。
 
 ---
 
