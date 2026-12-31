@@ -1,6 +1,6 @@
 # 光渊纪元 · 3088 — 开发计划与建议
 
-> 记录日期：2026-12-31。状态：**阶段 0–6 全部完成；阶段 7 · 骨骼蒙皮改造已完成 ✅**。
+> 记录日期：2026-12-31。状态：**阶段 0–6 全部完成；阶段 7 · 骨骼蒙皮改造已完成 ✅；阶段 8 · 战斗 3D 化已完成 ✅**。
 
 ## 当前状态与目标
 
@@ -64,6 +64,13 @@
 - 依据：用户要求「人物建模使用骨骼」，澄清后选定「程序内做真骨骼蒙皮角色」且范围为「全场景（人物 + 怪兽 + 环境道具）」，保持零外部模型文件、零依赖。
 - 验收：`node --check diorama3d.js` 通过；无头测试 trainer 32 meshes / 25 bones / 38418 verts，8 怪兽 + 进化态无坏权重、无 NaN；浏览器（?dev=1，8126）场景 159 个 SkinnedMesh 全部绑定骨架，console error 0；Kael 正面/行走/受击/攻击/欢呼与 8 怪兽 + 进化态截图通过；三区环境、事件点触发、野生战/首领战/撤退回归通过；拾取 rAF 采样 196 帧中位 13.3ms、最大 13.5ms、无 >25ms 帧，programs 20 → 20（无着色器重编译）。
 - 验收记录（2026-12-31）：`__GY3D.setPet` 逐一截图 umbry / glint / shade / mirus / noctis / solara / voidmaw / lumi(evolved)；`__GY.jumpZone(1|2)` 截图 B-02 / B-03；B-01 锈蚀石碑触发 crystals 2→5、explored 不变；野生战（shade）→ 撤退成功；首领战（锈蚀的看守兽）→ 战败后安全区回复流程正常；localStorage 测试存档已清空还原新档；SW 缓存升到 `guangyuan3088-v3`。
+
+### 阶段 8 · 战斗 3D 化（已完成 ✅）
+- 内容：战斗时保留 3D 舞台（`#battle.battle3d` 半透明覆盖，`#app.battle-3d`），镜头切到战斗机位：训练师 Kael 站在外侧，出战兽在左前，敌方怪兽在正前方按种族/首领生成（复用 `buildMonster` 骨骼模型，战斗点光用常驻 `battleGlow`，不增删灯光）；`game.js` 的 `b3d(kind)` 把 出手 / 受击 / 束缚 / 诱饵 / 治疗 / 换兽 / 倒下 / 捕获 等事件交给 `__GY3D.battleEvent`，驱动骨骼动画（lunge / hit / faint / appear / cheer 等）与特效；2D 回退（无 3D 舞台）保持原样。
+- 依据：用户选择「战斗 3D 化：骨骼模型进战斗」。
+- 验收：`node --check diorama3d.js / game.js` 通过；三区野生战（B-01 暗绒 / B-02 夜噬 / B-03 尘镜灵）+ 首领战（锈蚀的看守兽）3D 战斗截图正常，`?dev=1` 下 console error 0；出手/受击/束缚/诱饵/捕获/倒下/换兽/撤退/连战回归通过；镜头遮挡修复：B-02 出生点镜头原先被立柱挡住（raycast 命中 `pillars:mat` d=1.71），新增 `battleCamBlocked`（视线/端点/墙带检查）+ 候选网格（俯角 0.5–1.1、距离网格）选无遮挡机位，三区出生点均正常；竖屏（390×844 iframe）`camera.aspect<0.8` 时站位收拢 k=0.72，出战兽不再被切出画面；FPS：桌面战斗待机 179 帧中位 13.3ms / p95 13.4 / 最大 13.4，出手过程 219 帧中位 13.3 / 最大 13.6，竖屏 149 帧中位 13.3 / p95 13.4（tris ≈3.9 万、calls ≈132–138）。
+- 验收记录（2026-12-31）：三区出生点 + 首领战截图、`doPlayerMove`/`doBait`/`doSwap`/`retreat` 等操作后状态与日志核对；手机 iframe 内 `doPlayerMove(0)` 生效（ehp 267→255、ahp 73→68）。
+- 注意：Service Worker 缓存名升到 `guangyuan3088-v4`；调试时可用 `?nosw=1` 跳过 Service Worker 注册，避免读到旧缓存。
 
 ---
 

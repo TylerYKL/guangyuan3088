@@ -790,6 +790,10 @@ function startStageFx() {
     if (tick % 11 === 0) stageFx.pulse();
   }, 1100);
 }
+/* 战斗 3D：把战斗事件转给 3D 舞台做骨骼动作（2D 回退时静默忽略） */
+function b3d(kind, opts) {
+  if (window.__GY3D && window.__GY3D.battleEvent) window.__GY3D.battleEvent(kind, opts);
+}
 /* 训练师受击 / 欢呼 / 探索时的动作反馈 */
 function trainerReaction(cls) {
   if (window.__GY3D && window.__GY3D.react) window.__GY3D.react(cls);
@@ -1368,6 +1372,8 @@ const PWA = (() => {
     window.addEventListener('appinstalled', () => { installed = true; installEvt = null; toast('已安装到桌面'); });
     window.addEventListener('online', () => toast('网络已恢复'));
     window.addEventListener('offline', () => toast('已离线 · 仍可继续游玩'));
+    // 调试：地址带 ?nosw=1 时不注册 Service Worker（本地改代码后避免读到旧缓存）
+    if (typeof location !== 'undefined' && /[?&]nosw=1/.test(location.search)) return;
     if (!supported || !secure) return;
     const start = () => {
       navigator.serviceWorker.register('./sw.js').then((r) => {
@@ -1811,6 +1817,7 @@ async function enemyTurn() {
   if (b.bind > 0) {
     b.bind--;
     setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』被束缚，无法行动！');
+    b3d('enemyBound');
     await sleep(550);
     return;
   }
@@ -1822,18 +1829,21 @@ async function enemyTurn() {
   }
   setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』使用了 ' + mv.name + '！');
   sfx('attack', mv.type);
+  b3d('enemyAttack');
   await sleep(500);
   if (mv.type === 'utility') {
     if (mv.buff) { e.stages[mv.buff.stat] = clamp(e.stages[mv.buff.stat] + mv.buff.steps, -3, 3); setLog('敌方' + (mv.buff.stat === 'atk' ? '攻击' : '防御') + '提升了！'); }
     if (mv.debuff) { a.stages[mv.debuff.stat] = clamp(a.stages[mv.debuff.stat] - mv.debuff.steps, -3, 3); setLog('我方' + (mv.debuff.stat === 'atk' ? '攻击' : '防御') + '下降了！'); }
+    b3d('enemyBuff');
     await sleep(500);
     renderBattleAll();
     return;
   }
-  if (Math.random() > (mv.acc || 0.95)) { setLog('但是没有命中……'); await sleep(550); return; }
+  if (Math.random() > (mv.acc || 0.95)) { setLog('但是没有命中……'); b3d('allyDodge'); await sleep(550); return; }
   const { dmg, eff } = calcDamage(e, a, mv);
   a.hp = Math.max(0, a.hp - dmg);
   fx('ally', 'hit');
+  b3d('allyHit');
   trainerReaction('hurt');
   sfx('hurt');
   setLog('对 ' + monName(a) + ' 造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
@@ -1867,6 +1877,7 @@ async function doPlayerMove(idx) {
   sfx('attack', mv.type);
   trainerReaction('strike');
   stageFx.beam();
+  b3d('allyAttack');
   await sleep(420);
 
   let skipEnemy = false;
@@ -1874,10 +1885,12 @@ async function doPlayerMove(idx) {
     if (mv.buff) {
       a.stages[mv.buff.stat] = clamp(a.stages[mv.buff.stat] + mv.buff.steps, -3, 3);
       fx('ally', 'heal');
+      b3d('buff');
       setLog(mv.buff.stat === 'atk' ? '自身攻击提升了！' : '自身防御提升了！');
     }
     if (mv.debuff) {
       e.stages[mv.debuff.stat] = clamp(e.stages[mv.debuff.stat] - mv.debuff.steps, -3, 3);
+      b3d('debuff');
       setLog('敌方' + (mv.debuff.stat === 'atk' ? '攻击' : '防御') + '下降了！');
     }
   } else if (mv.type === 'psychic') {
@@ -1887,19 +1900,23 @@ async function doPlayerMove(idx) {
       setLog('敌方被束缚 ' + b.bind + ' 回合！捕获率提升。');
       fx('enemy', 'burst');
       sfx('bind');
+      b3d('bind');
     } else {
       setLog('束缚没有命中……');
+      b3d('miss');
     }
   } else {
     if (Math.random() > (mv.acc || 0.95)) {
       setLog('但是没有命中……');
+      b3d('miss');
     } else {
       const { dmg, eff } = calcDamage(a, e, mv);
       e.hp = Math.max(0, e.hp - dmg);
       fx('enemy', 'burst');
       sfx('hit');
+      b3d('enemyHit');
       setLog('造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
-      if (mv.drain) { a.hp = Math.min(a.maxHp, a.hp + Math.round(dmg * mv.drain)); }
+      if (mv.drain) { a.hp = Math.min(a.maxHp, a.hp + Math.round(dmg * mv.drain)); b3d('heal'); }
     }
   }
   await sleep(620);
@@ -1930,6 +1947,7 @@ async function doBait() {
   const chance = currentCatchChance();
   setLog('投出属性诱饵，捕获率升至 ' + Math.round(chance) + '%！');
   sfx('bait');
+  b3d('bait');
   renderBattleAll();
   await sleep(700);
   const success = Math.random() * 100 < chance;
@@ -1939,6 +1957,7 @@ async function doBait() {
     return;
   }
   sfx('fail');
+  b3d('baitFail');
   setLog(sp.name + ' 挣脱了诱饵！');
   await sleep(650);
   await enemyTurn();
@@ -1965,6 +1984,7 @@ async function captureMonster(e, sp) {
   trainerReaction('cheer');
   stageFx.burst();
   sfx('capture');
+  b3d('capture');
   await sleep(900);
   endBattle();
   toast('已捕获 ' + sp.name + '！可在编队中设为出战');
@@ -2005,6 +2025,7 @@ async function doHeal() {
   a.hp = Math.min(a.maxHp, a.hp + add);
   fx('ally', 'heal');
   sfx('heal');
+  b3d('heal');
   setLog('使用了急救凝胶，回复 ' + add + ' HP。');
   await sleep(650);
   renderBattleAll();
@@ -2032,6 +2053,7 @@ async function doSwap(uid) {
 async function handleEnemyDefeated() {
   const b = battleState, e = b.enemy, a = b.ally;
   setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』倒下了！');
+  b3d('enemyFaint');
   trainerReaction('cheer');
   stageFx.burst();
   sfx('victory');
@@ -2089,6 +2111,7 @@ async function handleAllyFaint() {
   const b = battleState, a = b.ally;
   sfx('hurt');
   setLog(monName(a) + ' 倒下了……');
+  b3d('allyFaint');
   await sleep(650);
   const alive = state.collection.find((m) => m.hp > 0);
   if (alive) {
@@ -2212,6 +2235,7 @@ window.__GY_BRIDGE = {
   get zones() { return ZONES; },
   exploreStep,
   collectPickup,
+  get battle() { return battleState; },
   get eventPoints() { return ZONES.flatMap((z) => zoneEvents(z).map((e) => ({ id: e.id, type: e.type, name: e.name, x: e.x, z: e.z }))); },
 };
 

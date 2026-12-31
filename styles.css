@@ -445,3 +445,16 @@ body,#app,.hud,.action-bar,.battle,.sheet,.ending{font-family:"Songti SC","STSon
 .guide-steps li{margin-bottom:4px}
 .guide-steps b{color:var(--g-gold2)!important;font-weight:600}
 .card .btn-row .btn[style*="display:none"]{display:none!important}
+
+/* ================================================================
+ * 战斗 3D（阶段 8）：战斗界面半透明，透出背后的 3D 战斗舞台
+ * 只在 3D 舞台可用时（#battle.battle3d）生效；2D 回退保持原样。
+ * ================================================================ */
+#app.is-battle.battle-3d #stage3d{opacity:1;filter:none}
+#app.battle-3d #stage3d .stage3d-hint{display:none}
+#app.battle-3d #stage3d .stage3d-veil{opacity:.4}
+#battle.battle3d{background:linear-gradient(180deg,rgba(7,6,10,.88) 0%,rgba(7,6,10,.36) 13%,rgba(7,6,10,0) 28%,rgba(7,6,10,0) 55%,rgba(7,6,10,.55) 67%,rgba(7,6,10,.94) 80%,rgba(7,6,10,.99) 100%)}
+#battle.battle3d .arena::before{display:none}
+#battle.battle3d .arena{justify-content:flex-start;gap:4px}
+#battle.battle3d .sprite-wrap{display:none}
+#battle.battle3d .btl-tip,#battle.battle3d .btl-log,#battle.battle3d .btl-control{position:relative;z-index:2}

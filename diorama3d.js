@@ -1161,14 +1161,43 @@ function createDiorama() {
     renderer.setSize(w, h, false);
   }
   const orbit = { az: 0, target: new THREE.Vector3(0, 1.05, 2.6), zoom: 1, baseDist: 9.6 };
+  // —— 战斗 3D 状态（必须声明在 applyCamera 首次调用之前，避免 TDZ）——
+  const battle3d = {
+    active: false, enemy: null, enemySpecies: '', enemyIsBoss: false, enemyRef: null,
+    enemyDead: false, enemyPos: new THREE.Vector3(), allyPos: new THREE.Vector3(),
+    trainerPos: new THREE.Vector3(), trainerYaw: 0,
+    dirX: 0, dirZ: -1, toEX: 0, toEZ: 1, anims: [],
+  };
+  const bcam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), tpos: new THREE.Vector3(), tlook: new THREE.Vector3(), side: 0.24 };
+  let camReturn = 0;
+  const camReturnFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+  let battleGlow = null;
+  const _lookTmp = new THREE.Vector3();
   function applyCamera() {
+    // 战斗 3D：镜头由 updateBattleCamera 驱动
+    if (battle3d.active) { camera.position.copy(bcam.pos); camera.lookAt(bcam.look); return; }
     const dist = orbit.baseDist * (orbit.zoom || 1);
     const pitch = 0.84; // 约 48° 俯视：拉近后角色与细节都在画面里
-    camera.position.set(
-      orbit.target.x + Math.sin(orbit.az) * Math.cos(pitch) * dist,
-      orbit.target.y + Math.sin(pitch) * dist,
-      orbit.target.z + Math.cos(orbit.az) * Math.cos(pitch) * dist
-    );
+    const px = orbit.target.x + Math.sin(orbit.az) * Math.cos(pitch) * dist;
+    const py = orbit.target.y + Math.sin(pitch) * dist;
+    const pz = orbit.target.z + Math.cos(orbit.az) * Math.cos(pitch) * dist;
+    if (camReturn > 0) {
+      // 战斗结束：从战斗镜头平滑滑回探索镜头
+      const k = 1 - camReturn;
+      camera.position.set(
+        camReturnFrom.pos.x + (px - camReturnFrom.pos.x) * k,
+        camReturnFrom.pos.y + (py - camReturnFrom.pos.y) * k,
+        camReturnFrom.pos.z + (pz - camReturnFrom.pos.z) * k
+      );
+      _lookTmp.set(
+        camReturnFrom.look.x + (orbit.target.x - camReturnFrom.look.x) * k,
+        camReturnFrom.look.y + (orbit.target.y - camReturnFrom.look.y) * k,
+        camReturnFrom.look.z + (orbit.target.z - camReturnFrom.look.z) * k
+      );
+      camera.lookAt(_lookTmp);
+      return;
+    }
+    camera.position.set(px, py, pz);
     camera.lookAt(orbit.target);
   }
   applyCamera();
@@ -1257,11 +1286,377 @@ function createDiorama() {
     const sp = act.species || 'lumi';
     const evo = !!act.evo;
     const sig = (act.uid || '') + '|' + sp + '|' + (evo ? 1 : 0);
-    if (sig !== petSig) { petSig = sig; petForced = null; } // 出战兽或进化状态变了：解除强制并自动跟随
+    if (sig !== petSig) {
+      petSig = sig; petForced = null; // 出战兽或进化状态变了：解除强制并自动跟随
+      if (battle3d.active) {
+        // 战斗换兽/进化：清掉旧的出战兽动作，新模型弹入场
+        battle3d.anims = battle3d.anims.filter((a) => a.who !== 'ally');
+        pushBattleAnim('ally', 'appear', 0.45);
+        fireRing(battle3d.allyPos.x, battle3d.allyPos.z, THEMES[zoneKey]?.accent ?? 0x9fe6ff, false);
+      }
+    }
     if (petForced) return;
-    if (sp !== petSpecies || evo !== petEvolved) createPet(sp, evo);
+    if (sp !== petSpecies || evo !== petEvolved) {
+      createPet(sp, evo);
+      if (battle3d.active) {
+        // 战斗中新上场的怪兽立即站到出战位（否则会闪一帧在原点）
+        pet.position.set(battle3d.allyPos.x, 0.42, battle3d.allyPos.z);
+        pet.rotation.set(0, Math.atan2(battle3d.dirX, battle3d.dirZ), 0);
+      }
+    }
   }
   syncPet();
+
+  /* ================================================================
+   * 战斗 3D（阶段 8）：敌方怪兽模型 + 战斗镜头 + 骨骼动作
+   * 关键约束：战斗期间绝不增删点光源 —— 场景灯光数变化会让 Three.js
+   * 重编译全部材质（实测单帧 ~1 秒卡顿，见拾取卡顿修复）。
+   * 做法：敌方模型自带的点光在加入场景前摘掉，改用下面这盏常驻点光。
+   * ================================================================ */
+  battleGlow = new THREE.PointLight(0xffc670, 0, 6.5, 2);
+  battleGlow.position.set(0, 1.0, 0);
+  world.add(battleGlow);
+
+  function removeBattleEnemy() {
+    if (battle3d.enemy) { world.remove(battle3d.enemy); disposeObject(battle3d.enemy); battle3d.enemy = null; }
+    battle3d.enemySpecies = '';
+    battle3d.enemyDead = false;
+    if (battleGlow) battleGlow.intensity = 0;
+  }
+
+  function createBattleEnemy(speciesId, isBoss) {
+    if (battle3d.enemy) { world.remove(battle3d.enemy); disposeObject(battle3d.enemy); battle3d.enemy = null; }
+    const sp = speciesId || 'lumi';
+    const g = buildMonster(sp, { evolved: false });
+    const rig = g.userData.rig;
+    const ownGlow = rig && rig.lights && rig.lights.glow;
+    if (ownGlow) {
+      if (ownGlow.parent) ownGlow.parent.remove(ownGlow); // 摘掉自带点光，避免灯光数变化
+      if (battleGlow) battleGlow.color.copy(ownGlow.color);
+      rig.lights.glow = battleGlow;
+    }
+    g.userData.battleBase = isBoss ? 1.2 : 1.0;
+    g.scale.setScalar(g.userData.battleBase);
+    g.position.copy(battle3d.enemyPos);
+    g.rotation.set(0, Math.atan2(-battle3d.dirX, -battle3d.dirZ), 0);
+    world.add(g);
+    battle3d.enemy = g;
+    battle3d.enemySpecies = sp;
+    battle3d.enemyIsBoss = !!isBoss;
+    battle3d.enemyDead = false;
+    if (battleGlow) battleGlow.intensity = 1.1;
+  }
+
+  // 站位：训练师面向敌方；敌方在正前方（被挡时按角度/距离退让）；出战兽在左前方
+  function layoutBattle() {
+    const px = player.x, pz = player.z;
+    // 竖屏窄视角：站位整体收拢（否则 18° 的水平视角装不下 3.3m 的站位，出战兽会被切出画面）
+    const narrow = (camera.aspect || 1) < 0.8;
+    const k = narrow ? 0.72 : 1;
+    let ex = px + Math.sin(player.yaw) * 2.9 * k, ez = pz + Math.cos(player.yaw) * 2.9 * k, found = false;
+    for (const dd of [2.9, 2.5, 2.2, 1.9, 1.6]) {
+      for (const da of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.5, -1.5, Math.PI]) {
+        const yaw = player.yaw + da;
+        const tx = px + Math.sin(yaw) * dd * k, tz = pz + Math.cos(yaw) * dd * k;
+        if (walkable(tx, tz)) { ex = tx; ez = tz; found = true; break; }
+      }
+      if (found) break;
+    }
+    if (!found) { ex = clamp(px, BOUNDS.x0, BOUNDS.x1); ez = clamp(pz - 2.0, BOUNDS.z0, BOUNDS.z1); }
+    const dx = ex - px, dz = ez - pz;
+    const D = Math.hypot(dx, dz) || 1;
+    battle3d.dirX = dx / D; battle3d.dirZ = dz / D;
+    const rx = -battle3d.dirZ, rz = battle3d.dirX; // 屏幕右
+    const ex2 = ex + rx * 0.32 * k, ez2 = ez + rz * 0.32 * k;
+    if (walkable(ex2, ez2)) battle3d.enemyPos.set(ex2, 0, ez2); else battle3d.enemyPos.set(ex, 0, ez);
+    // 出战兽站在左前方（不可走时逐步往训练师身边退）
+    let alx = px + battle3d.dirX * 1.15 * k - rx * 0.82 * k, alz = pz + battle3d.dirZ * 1.15 * k - rz * 0.82 * k;
+    if (!walkable(alx, alz)) { alx = px + battle3d.dirX * 0.9 * k - rx * 0.55 * k; alz = pz + battle3d.dirZ * 0.9 * k - rz * 0.55 * k; }
+    if (!walkable(alx, alz)) { alx = px + battle3d.dirX * 0.6 * k; alz = pz + battle3d.dirZ * 0.6 * k; }
+    battle3d.allyPos.set(alx, 0, alz);
+    // 训练师站到己方出战兽外侧（同一深度），把镜头与怪兽之间的中线让出来
+    let trx = alx - rx * 1.35 * k, trz = alz - rz * 1.35 * k;
+    if (!walkable(trx, trz)) { trx = alx + rx * 1.35 * k; trz = alz + rz * 1.35 * k; }
+    if (!walkable(trx, trz)) { trx = px; trz = pz; }
+    battle3d.trainerPos.set(trx, 0, trz);
+    battle3d.trainerYaw = Math.atan2(battle3d.enemyPos.x - trx, battle3d.enemyPos.z - trz);
+    player.yaw = Math.atan2(battle3d.dirX, battle3d.dirZ);
+    const ax = battle3d.enemyPos.x - battle3d.allyPos.x, az = battle3d.enemyPos.z - battle3d.allyPos.z;
+    const L = Math.hypot(ax, az) || 1;
+    battle3d.toEX = ax / L; battle3d.toEZ = az / L;
+  }
+
+  function pushBattleAnim(who, kind, dur, extra) {
+    battle3d.anims.push(Object.assign({ who, kind, dur: dur || 0.5, t: 0 }, extra || {}));
+  }
+
+  // 战斗事件 → 骨骼/根节点动作（game.js 的 b3d() 调用）
+  function battleEvent(kind) {
+    if (!battle3d.active) return;
+    const accent = THEMES[zoneKey]?.accent ?? 0x9fe6ff;
+    const eX = battle3d.enemyPos.x, eZ = battle3d.enemyPos.z;
+    const aX = battle3d.allyPos.x, aZ = battle3d.allyPos.z;
+    switch (kind) {
+      case 'allyAttack': pushBattleAnim('ally', 'lunge', 0.58, { dist: 1.25, hitAt: 0.72 }); break;
+      case 'enemyAttack': pushBattleAnim('enemy', 'lunge', 0.62, { dist: 1.15, hitAt: 0.8 }); break;
+      case 'enemyHit': pushBattleAnim('enemy', 'hit', 0.42); break;
+      case 'allyHit': pushBattleAnim('ally', 'hit', 0.42); break;
+      case 'bind': pushBattleAnim('enemy', 'bound', 0.9); fireRing(eX, eZ, 0x9fd3dc, false); break;
+      case 'enemyBound': pushBattleAnim('enemy', 'bound', 0.7); break;
+      case 'buff': pushBattleAnim('ally', 'buff', 0.55); fireRing(aX, aZ, accent, false); break;
+      case 'debuff': pushBattleAnim('enemy', 'debuff', 0.55); break;
+      case 'enemyBuff': pushBattleAnim('enemy', 'buff', 0.55); fireRing(eX, eZ, accent, false); break;
+      case 'heal': pushBattleAnim('ally', 'heal', 0.6); fireRing(aX, aZ, 0x8fd6a0, false); break;
+      case 'miss': pushBattleAnim('enemy', 'dodge', 0.4); break;
+      case 'allyDodge': pushBattleAnim('ally', 'dodge', 0.4); break;
+      case 'bait': pushBattleAnim('ally', 'lunge', 0.45, { dist: 0.45, hitAt: 0.5 }); pushBattleAnim('enemy', 'bait', 0.55); break;
+      case 'baitFail': pushBattleAnim('enemy', 'bait', 0.5); break;
+      case 'capture': pushBattleAnim('enemy', 'capture', 0.8, { hold: true }); fireRing(eX, eZ, 0xffe08a, true); break;
+      case 'enemyFaint': battle3d.enemyDead = true; pushBattleAnim('enemy', 'faint', 0.85, { hold: true }); fireRing(eX, eZ, accent, true); break;
+      case 'allyFaint': pushBattleAnim('ally', 'faint', 0.85, { hold: true }); break;
+      case 'swap': pushBattleAnim('ally', 'appear', 0.45); fireRing(aX, aZ, accent, false); break;
+      default: break;
+    }
+  }
+
+  // 战斗镜头：从训练师身后斜上方看向敌方；画面中上留给角色、下方留给操作区
+  // 与 SOLIDS 一一对应的障碍顶高（立柱 3.3 / 核心 0.85 / 冷却罐 1.55 / 招牌 1.5 / 通风口 0.2）
+  const CAM_SOLID_TOP = [3.3, 3.3, 3.3, 3.3, 0.85, 1.55, 1.5, 0.2, 0.2];
+  // 视线是否被立柱/围墙挡住（look → cam 线段）
+  function battleCamBlocked(cx, lookY, cz, px, py, pz) {
+    const dx = px - cx, dz = pz - cz, dy = py - lookY;
+    const L2 = dx * dx + dz * dz || 1e-6;
+    for (let i = 0; i < SOLIDS.length; i++) {
+      const s = SOLIDS[i];
+      // 镜头本身不能贴着障碍（虽然视线越过柱顶，立柱也会怼在画面边缘）
+      if ((px - s.x) * (px - s.x) + (pz - s.z) * (pz - s.z) < (s.r + 0.45) * (s.r + 0.45)) return true;
+      const t = clamp(((s.x - cx) * dx + (s.z - cz) * dz) / L2, 0, 1);
+      const qx = cx + dx * t, qz = cz + dz * t;
+      const rr = s.r + 0.28;
+      if ((qx - s.x) * (qx - s.x) + (qz - s.z) * (qz - s.z) < rr * rr
+        && lookY + dy * t < (CAM_SOLID_TOP[i] ?? 3.3) + 0.25) return true;
+    }
+    // 围墙（高 1.7m、厚 0.42m）：镜头不能停在墙体里；到了墙外，视线必须越过墙顶
+    const ax = Math.abs(px), az = Math.abs(pz);
+    if ((ax > 6.75 && ax < 7.8) || (az > 4.75 && az < 5.8)) return true;
+    if (ax > 7.0 || az > 5.0) {
+      let t = 1;
+      if (px > 7.0) t = Math.min(t, (7.0 - cx) / (px - cx));
+      if (px < -7.0) t = Math.min(t, (-7.0 - cx) / (px - cx));
+      if (pz > 5.0) t = Math.min(t, (5.0 - cz) / (pz - cz));
+      if (pz < -5.0) t = Math.min(t, (-5.0 - cz) / (pz - cz));
+      if (lookY + dy * t < 1.95) return true;
+    }
+    return false;
+  }
+  function battleCamTargets() {
+    const cx = (player.x + battle3d.enemyPos.x) / 2, cz = (player.z + battle3d.enemyPos.z) / 2;
+    const vfov = camera.fov * Math.PI / 180;
+    const aspect = camera.aspect || 1;
+    const tanV = Math.tan(vfov / 2), tanH = tanV * aspect;
+    const dist0 = clamp(Math.max(3.3 / (2 * Math.max(0.05, tanH)), 4.3 / (2 * tanV)), 4.2, 11);
+    const az = Math.atan2(battle3d.dirX, battle3d.dirZ) + Math.PI + bcam.side;
+    const lookYFor = (d) => Math.max(0.12, 0.78 - 0.12 * 2 * d * tanV);
+    let pitch = 0.5, dist = dist0, best = 1e9;
+    // 理想机位被挡（如 B-02 西墙边的立柱）：在俯角 0.5..1.1 / 距离 dist0..2.6 的网格里
+    // 挑代价最小的无遮挡机位——优先抬高俯角，其次收短距离
+    for (let j = 0; j <= 12; j++) {
+      const p = 0.5 + j * 0.05;
+      for (let k = 0; k <= 14; k++) {
+        const d = dist0 - k * 0.3;
+        if (d < 2.6) break;
+        const cost = j + k * 1.5;
+        if (cost >= best) break;
+        const ly = lookYFor(d);
+        const qx = cx + Math.sin(az) * Math.cos(p) * d;
+        const qz = cz + Math.cos(az) * Math.cos(p) * d;
+        if (!battleCamBlocked(cx, ly, cz, qx, ly + Math.sin(p) * d, qz)) { best = cost; pitch = p; dist = d; break; }
+      }
+    }
+    const lookY = lookYFor(dist);
+    bcam.tlook.set(cx, lookY, cz);
+    bcam.tpos.set(
+      cx + Math.sin(az) * Math.cos(pitch) * dist,
+      lookY + Math.sin(pitch) * dist,
+      cz + Math.cos(az) * Math.cos(pitch) * dist
+    );
+  }
+  function updateBattleCamera(dt) {
+    battleCamTargets();
+    const k = 1 - Math.pow(0.0015, dt);
+    bcam.pos.lerp(bcam.tpos, k);
+    bcam.look.lerp(bcam.tlook, k);
+  }
+
+  // 每帧推进战斗动作：累加根节点位移/旋转/缩放，写回敌方与我方出战兽
+  function updateBattle(dt) {
+    if (!battle3d.active) return;
+    // 事件战连战换敌：battleState.enemy 被替换 → 重建敌方模型
+    const host = gameHost();
+    const e = host && host.battle && host.battle.enemy;
+    if (e && e !== battle3d.enemyRef) {
+      battle3d.enemyRef = e;
+      battle3d.anims = battle3d.anims.filter((a) => a.who !== 'enemy');
+      const sp = e.species || 'lumi';
+      if (!battle3d.enemy || sp !== battle3d.enemySpecies) createBattleEnemy(sp, battle3d.enemyIsBoss);
+      else battle3d.enemyDead = false;
+      pushBattleAnim('enemy', 'intro', 0.5);
+      fireRing(battle3d.enemyPos.x, battle3d.enemyPos.z, THEMES[zoneKey]?.accent ?? 0x9fe6ff, true);
+    }
+    for (const a of battle3d.anims) a.t += dt;
+    battle3d.anims = battle3d.anims.filter((a) => a.t < a.dur || a.hold);
+
+    let eox = 0, eoz = 0, eoy = 0, erz = 0, esc = 1, espin = 0;
+    let aox = 0, aoz = 0, aoy = 0, arz = 0, asc = 1, aspin = 0;
+    const rx = -battle3d.dirZ, rz = battle3d.dirX;
+    for (const a of battle3d.anims) {
+      const p = clamp(a.t / a.dur, 0, 1);
+      const s = Math.sin(Math.PI * p);
+      const toX = a.who === 'enemy' ? -battle3d.toEX : battle3d.toEX;
+      const toZ = a.who === 'enemy' ? -battle3d.toEZ : battle3d.toEZ;
+      let ox = 0, oz = 0, oy = 0, rzz = 0, sc = 1, spin = 0;
+      switch (a.kind) {
+        case 'lunge': {
+          const hp = a.hitAt || 0.45;
+          const env = p < hp ? Math.pow(p / hp, 0.8) : Math.max(0, 1 - (p - hp) / (1 - hp));
+          ox += toX * (a.dist || 1.2) * env; oz += toZ * (a.dist || 1.2) * env;
+          break;
+        }
+        case 'hit': {
+          const k = 1 - p;
+          ox += -toX * 0.22 * s; oz += -toZ * 0.22 * s;
+          ox += rx * Math.sin(p * 32) * 0.07 * k; oz += rz * Math.sin(p * 32) * 0.07 * k;
+          rzz += Math.sin(p * 28) * 0.22 * k;
+          break;
+        }
+        case 'bound': rzz += Math.sin(p * Math.PI * 5) * 0.2 * s; oy += Math.abs(Math.sin(p * Math.PI * 3)) * 0.06 * s; break;
+        case 'bait': rzz += Math.sin(p * Math.PI * 4) * 0.16 * s; oy += Math.abs(Math.sin(p * Math.PI * 2)) * 0.08 * s; break;
+        case 'buff': sc *= 1 + 0.14 * s; break;
+        case 'debuff': sc *= 1 - 0.1 * s; rzz += Math.sin(p * Math.PI * 4) * 0.08 * s; break;
+        case 'heal': sc *= 1 + 0.1 * s; break;
+        case 'dodge': ox += rx * 0.55 * s; oz += rz * 0.55 * s; oy += 0.25 * s; break;
+        case 'faint': {
+          const q = easeInOut(Math.min(1, p * 1.3));
+          rzz += q * (a.who === 'enemy' ? 1.15 : -1.15);
+          oy += -0.1 * q; sc *= 1 - 0.06 * q;
+          break;
+        }
+        case 'capture': {
+          const q = easeInOut(p);
+          sc *= Math.max(0.001, 1 - q); spin += q * 9; oy += 0.3 * Math.sin(p * Math.PI);
+          break;
+        }
+        case 'appear': case 'intro': { sc *= Math.max(0.001, 0.2 + 0.8 * easeOutBack(p)); break; }
+        default: break;
+      }
+      if (a.who === 'enemy') { eox += ox; eoz += oz; eoy += oy; erz += rzz; esc *= sc; espin += spin; }
+      else { aox += ox; aoz += oz; aoy += oy; arz += rzz; asc *= sc; aspin += spin; }
+    }
+
+    if (battle3d.enemy) {
+      const g = battle3d.enemy;
+      const base = g.userData.battleBase || 1;
+      g.position.set(battle3d.enemyPos.x + eox, eoy, battle3d.enemyPos.z + eoz);
+      g.rotation.set(0, Math.atan2(-battle3d.dirX, -battle3d.dirZ) + espin, erz);
+      g.scale.setScalar(base * esc);
+      battleGlow.position.set(g.position.x, 0.95 + eoy, g.position.z);
+      battleGlow.intensity = battle3d.enemyDead ? 0.35 : 1.1 + Math.sin(elapsed * 2.4) * 0.28;
+    }
+    if (pet) {
+      pet.position.set(battle3d.allyPos.x + aox, 0.42 + aoy, battle3d.allyPos.z + aoz);
+      pet.rotation.set(0, Math.atan2(battle3d.dirX, battle3d.dirZ) + aspin, arz);
+      pet.scale.setScalar(asc);
+    }
+  }
+
+  // 怪兽待机骨骼动画（地图同伴与战斗敌方共用）
+  function idleMonsterRig(rig, t, moving) {
+    const mb = rig.bones;
+    const mb1 = Math.sin(t * 2.2);
+    mb.body.scale.set(1 + mb1 * 0.025, 1 - mb1 * 0.03, 1 + mb1 * 0.025);
+    mb.body.position.y = rig.bodyY + Math.sin(t * 1.55) * 0.02;
+    mb.head.rotation.x = Math.sin(t * 1.3) * 0.04;
+    mb.head.rotation.y = Math.sin(t * 0.7) * 0.06;
+    const mblink = Math.sin(t * 1.4 + 0.6) > 0.97 ? 0.2 : 1;
+    mb.eyeL.scale.y = mblink; mb.eyeR.scale.y = mblink;
+    if (mb.earL) mb.earL.rotation.z = 0.07 + Math.sin(t * 2.2) * 0.07;
+    if (mb.earR) mb.earR.rotation.z = -0.07 - Math.sin(t * 2.2 + 0.4) * 0.07;
+    if (mb.tail) { mb.tail.rotation.y = Math.sin(t * 2.6) * 0.35; mb.tail.rotation.x = Math.sin(t * 1.9) * 0.1; }
+    if (mb.wingL && mb.wingR) { const fl = Math.sin(t * 6) * 0.32; mb.wingL.rotation.z = 0.12 + fl; mb.wingR.rotation.z = -0.12 - fl; }
+    if (mb.antennaL && mb.antennaR) { const aw = Math.sin(t * 2.8) * 0.12; mb.antennaL.rotation.z = aw; mb.antennaR.rotation.z = -aw; }
+    if (mb.fin) mb.fin.rotation.x = Math.sin(t * 2.1) * 0.08;
+    if (mb.dome) mb.dome.rotation.y = t * 0.8;
+    if (mb.crown) mb.crown.rotation.y = t * 0.6;
+    const mstep = moving ? Math.sin(t * 11) * 0.35 : 0;
+    if (mb.footL) { mb.footL.rotation.x = mstep; mb.footR.rotation.x = -mstep; }
+    if (mb.armL) { mb.armL.rotation.x = -mstep * 0.8; mb.armR.rotation.x = mstep * 0.8; }
+    rig.mats.light.emissiveIntensity = 2.5 + Math.sin(t * 3) * 0.5;
+  }
+
+  // 在待机姿态之上叠加战斗动作的骨骼部分（手臂出击 / 受击缩眼 / 倒下闭眼）
+  function applyBattleBones(rig, who) {
+    if (!battle3d.active || !rig || !battle3d.anims.length) return;
+    const mb = rig.bones;
+    for (const a of battle3d.anims) {
+      if (a.who !== who) continue;
+      const p = clamp(a.t / a.dur, 0, 1);
+      const s = Math.sin(Math.PI * p);
+      if (a.kind === 'lunge') {
+        const hp = a.hitAt || 0.45;
+        const env = p < hp ? Math.pow(p / hp, 0.8) : Math.max(0, 1 - (p - hp) / (1 - hp));
+        if (mb.armL) mb.armL.rotation.x += -1.1 * env;
+        if (mb.armR) mb.armR.rotation.x += -1.1 * env;
+        if (mb.head) mb.head.rotation.x += 0.16 * env;
+      } else if (a.kind === 'hit') {
+        if (mb.head) mb.head.rotation.x += -0.22 * s;
+        if (mb.eyeL) mb.eyeL.scale.y = Math.min(mb.eyeL.scale.y, 0.35);
+        if (mb.eyeR) mb.eyeR.scale.y = Math.min(mb.eyeR.scale.y, 0.35);
+      } else if (a.kind === 'buff' || a.kind === 'heal') {
+        if (mb.head) mb.head.rotation.x += -0.14 * s;
+      } else if (a.kind === 'faint') {
+        const q = Math.min(1, p * 1.3);
+        if (mb.eyeL) mb.eyeL.scale.y = Math.max(0.15, 1 - q);
+        if (mb.eyeR) mb.eyeR.scale.y = Math.max(0.15, 1 - q);
+      }
+    }
+  }
+
+  function setBattle(b) {
+    const on = !!(b && b.active);
+    const was = activeBattle;
+    activeBattle = on;
+    const bEl = document.getElementById('battle');
+    const appEl = document.getElementById('app');
+    if (on) {
+      player.moveGoal = null; marker.visible = false;
+      battle3d.active = true;
+      battle3d.enemyIsBoss = !!(b && b.isBoss);
+      battle3d.anims = [];
+      battle3d.enemyRef = (b && b.enemy) || null;
+      layoutBattle();
+      createBattleEnemy((b && b.enemy && b.enemy.species) || 'lumi', battle3d.enemyIsBoss);
+      pushBattleAnim('enemy', 'intro', 0.5);
+      battleCamTargets();
+      bcam.pos.copy(camera.position);
+      bcam.look.copy(orbit.target);
+      camReturn = 0;
+      if (bEl) bEl.classList.add('battle3d');
+      if (appEl) appEl.classList.add('battle-3d');
+    } else {
+      if (was) {
+        camReturn = 1;
+        camReturnFrom.pos.copy(camera.position);
+        camReturnFrom.look.copy(bcam.look);
+      }
+      battle3d.active = false;
+      battle3d.anims = [];
+      battle3d.enemyRef = null;
+      removeBattleEnemy();
+      if (pet) { pet.scale.setScalar(1); pet.rotation.z = 0; }
+      if (bEl) bEl.classList.remove('battle3d');
+      if (appEl) appEl.classList.remove('battle-3d');
+    }
+  }
 
   /* ---------------- 玩家：可行走的地图角色 ---------------- */
   const PLAYER_R = 0.42;                        // 角色碰撞半径
@@ -1595,34 +1990,44 @@ function createDiorama() {
   // 每帧把角色/同伴放到世界位置，并更新相机跟随
   let walkBob = 0;
   function updateActors(dt) {
-    // 训练师朝向：有目标时面向目标；否则保持
-    trainer.position.set(player.x, walkBob, player.z);
-    trainer.rotation.set(0, player.yaw, 0);
+    // 战斗 3D：训练师站到己方出战兽外侧观战；探索时就在玩家位置
+    const tX = battle3d.active ? battle3d.trainerPos.x : player.x;
+    const tZ = battle3d.active ? battle3d.trainerPos.z : player.z;
+    const tYaw = battle3d.active ? battle3d.trainerYaw : player.yaw;
+    trainer.position.set(tX, walkBob, tZ);
+    trainer.rotation.set(0, tYaw, 0);
     // 反应动作的根位移（骨骼动画之外的整体位移：突刺转身 / 受击后仰 / 欢呼起跳）
     if (react.t > 0) {
       const p = 1 - react.t / react.dur;
       const env = Math.sin(p * Math.PI);
       if (react.kind === 'strike') {
-        trainer.rotation.y = player.yaw + env * 0.45;
+        trainer.rotation.y = tYaw + env * 0.45;
       } else if (react.kind === 'hurt') {
         trainer.rotation.z = env * 0.16;
-        trainer.position.x = player.x - Math.sin(player.yaw) * env * 0.22;
-        trainer.position.z = player.z - Math.cos(player.yaw) * env * 0.22;
+        trainer.position.x = tX - Math.sin(tYaw) * env * 0.22;
+        trainer.position.z = tZ - Math.cos(tYaw) * env * 0.22;
       } else if (react.kind === 'cheer') {
         trainer.position.y = walkBob + Math.abs(Math.sin(p * Math.PI * 2)) * 0.28 * (1 - p * 0.3);
       }
     }
-    // 同伴怪兽：在角色左后方半个身位跟随
-    const back = new THREE.Vector3(-0.62, 0, -0.45).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
-    pet.position.set(player.x + back.x, 0.42 + Math.sin(elapsed * 1.55) * 0.05, player.z + back.z);
-    pet.rotation.y = player.yaw + 0.25 + Math.sin(elapsed * 0.7) * 0.06;
+    if (!battle3d.active) {
+      // 同伴怪兽：在角色左后方半个身位跟随
+      const back = new THREE.Vector3(-0.62, 0, -0.45).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
+      pet.position.set(player.x + back.x, 0.42 + Math.sin(elapsed * 1.55) * 0.05, player.z + back.z);
+      pet.rotation.set(0, player.yaw + 0.25 + Math.sin(elapsed * 0.7) * 0.06, Math.sin(elapsed * 0.9) * 0.03);
+      pet.scale.setScalar(1);
+    } else {
+      // 战斗 3D：摆放敌方与我方出战兽（含动作位移）
+      updateBattle(dt);
+    }
     // 角色脚下的光环
-    heroLight.position.set(player.x, 1.6, player.z);
+    heroLight.position.set(tX, 1.6, tZ);
     // 相机跟随（平滑）
     const k = 1 - Math.pow(0.0001, dt);
     camFollow.x += (player.x - camFollow.x) * k;
     camFollow.z += (player.z - camFollow.z) * k;
     orbit.target.set(camFollow.x, 0.95, camFollow.z);
+    if (battle3d.active) updateBattleCamera(dt);
     applyCamera();
   }
 
@@ -1631,6 +2036,7 @@ function createDiorama() {
     if (document.hidden) return;
     const dt = Math.min(0.05, clock.getDelta());
     elapsed += dt;
+    if (camReturn > 0) camReturn = Math.max(0, camReturn - dt / 0.55);
 
     // —— 移动：键盘 + 点击目标 ——
     let mx = 0, mz = 0;
@@ -1768,29 +2174,16 @@ function createDiorama() {
     syncPet();
     // —— 同伴怪兽：骨骼蒙皮动画（呼吸 / 眨眼 / 耳尾翼触角 / 走路小碎步）——
     const mr = pet.userData.rig;
-    const mb = mr.bones;
-    pet.rotation.z = Math.sin(elapsed * 0.9) * 0.03;
-    const mb1 = Math.sin(elapsed * 2.2);
-    mb.body.scale.set(1 + mb1 * 0.025, 1 - mb1 * 0.03, 1 + mb1 * 0.025);
-    mb.body.position.y = mr.bodyY + Math.sin(elapsed * 1.55) * 0.02;
-    mb.head.rotation.x = Math.sin(elapsed * 1.3) * 0.04;
-    mb.head.rotation.y = Math.sin(elapsed * 0.7) * 0.06;
-    const mblink = Math.sin(elapsed * 1.4 + 0.6) > 0.97 ? 0.2 : 1;
-    mb.eyeL.scale.y = mblink; mb.eyeR.scale.y = mblink;
-    if (mb.earL) mb.earL.rotation.z = 0.07 + Math.sin(elapsed * 2.2) * 0.07;
-    if (mb.earR) mb.earR.rotation.z = -0.07 - Math.sin(elapsed * 2.2 + 0.4) * 0.07;
-    if (mb.tail) { mb.tail.rotation.y = Math.sin(elapsed * 2.6) * 0.35; mb.tail.rotation.x = Math.sin(elapsed * 1.9) * 0.1; }
-    if (mb.wingL && mb.wingR) { const fl = Math.sin(elapsed * 6) * 0.32; mb.wingL.rotation.z = 0.12 + fl; mb.wingR.rotation.z = -0.12 - fl; }
-    if (mb.antennaL && mb.antennaR) { const aw = Math.sin(elapsed * 2.8) * 0.12; mb.antennaL.rotation.z = aw; mb.antennaR.rotation.z = -aw; }
-    if (mb.fin) mb.fin.rotation.x = Math.sin(elapsed * 2.1) * 0.08;
-    if (mb.dome) mb.dome.rotation.y = elapsed * 0.8;
-    if (mb.crown) mb.crown.rotation.y = elapsed * 0.6;
-    // 跟随行走时的小碎步（短脚交替摆动）
-    const mstep = movingNow ? Math.sin(elapsed * 11) * 0.35 : 0;
-    if (mb.footL) { mb.footL.rotation.x = mstep; mb.footR.rotation.x = -mstep; }
-    if (mb.armL) { mb.armL.rotation.x = -mstep * 0.8; mb.armR.rotation.x = mstep * 0.8; }
+    idleMonsterRig(mr, elapsed, movingNow);
     mr.lights.glow.intensity = 1.15 + Math.sin(elapsed * 2.4) * 0.3;
-    mr.mats.light.emissiveIntensity = 2.5 + Math.sin(elapsed * 3) * 0.5;
+
+    // —— 战斗 3D：敌方怪兽待机 + 双方动作骨骼叠加 ——
+    if (battle3d.active && battle3d.enemy) {
+      const er = battle3d.enemy.userData.rig;
+      idleMonsterRig(er, elapsed + 1.7, false);
+      applyBattleBones(er, 'enemy');
+    }
+    if (battle3d.active) applyBattleBones(mr, 'ally');
 
     // —— 地图主题对象动画 ——
     P.portalMat.opacity = 0.14 + Math.sin(elapsed * 1.8) * 0.07 + Math.sin(elapsed * 4.6) * 0.02;
@@ -2088,7 +2481,9 @@ function createDiorama() {
     renderer, scene, camera, mapSets, trainer, player,
     get pet() { return pet; },
     setTheme(key) { setTheme(key); pulseZoneFlash(); },
-    setBattle(b) { activeBattle = !!(b && b.active); if (activeBattle) { player.moveGoal = null; marker.visible = false; } },
+    setBattle,
+    battleEvent,
+    get battle3d() { return { active: battle3d.active, species: battle3d.enemySpecies, enemyDead: battle3d.enemyDead, anims: battle3d.anims.map((a) => a.who + ':' + a.kind) }; },
     setPet(speciesId, evolved) { if (speciesId) { petForced = { species: speciesId, evolved: !!evolved }; createPet(speciesId, !!evolved); } },
     clearPet() { petForced = null; },
     get petSpecies() { return { species: petSpecies, evolved: petEvolved }; },
