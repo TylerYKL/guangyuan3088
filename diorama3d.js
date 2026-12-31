@@ -2048,11 +2048,12 @@ function createDiorama() {
       if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
       if (mx || mz) {
-        // 相对相机朝向：把输入旋转到世界方向（相机在 +z 看 -z，az 为环绕角）
+        // 相对相机朝向：相机在 target + (sin az, cos az)·d 处，屏幕前方 = (-sin az, -cos az)，
+        // 屏幕右方 = (cos az, -sin az)；W/S/A/D 的输入按这两个方向合成世界位移。
         const len = Math.hypot(mx, mz) || 1;
         const nx = mx / len, nz = mz / len;
         const ca = Math.cos(orbit.az), sa = Math.sin(orbit.az);
-        const wx = nx * ca - nz * sa, wz = nx * sa + nz * ca;
+        const wx = nx * ca + nz * sa, wz = -nx * sa + nz * ca;
         const step = player.speed * dt;
         tryMoveTo(player.x + wx * step, player.z + wz * step);
         player.moveGoal = null;

@@ -255,5 +255,13 @@ node simulate.js 30 out.json    # 自定义局数 / 输出文件
 - **骨骼动作**：`game.js` 的 `b3d(kind)` 把战斗事件交给 `__GY3D.battleEvent(kind)`——`allyAttack`（前冲/扑击）、`enemyHit`、`allyHit`、`enemyAttack`、`bind`、`bait` / `baitFail`、`heal`、`buff` / `debuff`、`miss` / `allyDodge`、`enemyBound`、`enemyFaint`、`allyFaint`、`capture`、`swap`、`appear` 等，全部驱动骨骼动画与光效；换兽时旧出战兽淡出、新出战兽入场。
 - **战斗镜头**：`battleCamTargets()` 按站位算机位（`bcam` 平滑跟随，退出战斗时 `camReturn` 平滑回到探索镜头）。新增 `battleCamBlocked()`：视线段/镜头端点撞到立柱、墙带、墙外低处时判为遮挡；在俯角 0.5–1.1、距离网格里选代价最小的无遮挡候选——修掉了 B-02 出生点镜头被立柱挡住的问题，B-01 / B-03 出生点也改用不被墙带挡住的机位。
 - **竖屏**：`camera.aspect < 0.8` 时战斗站位整体收拢（`k = 0.72`），390×844 竖屏下出战兽不再被切出画面。
-- **验收**（2026-12-31，`?dev=1`，`?nosw=1`）：`node --check` 通过；三区野生战（B-01 暗绒 / B-02 夜噬 / B-03 尘镜灵）+ 首领战（锈蚀的看守兽）截图正常，console error 0；出手/受击/束缚/诱饵/捕获/倒下/换兽/撤退/连战回归通过；镜头遮挡修复前后对比截图；FPS：桌面战斗待机 179 帧中位 13.3ms / p95 13.4 / 最大 13.4，出手过程 219 帧中位 13.3 / 最大 13.6；竖屏 390×844 iframe 149 帧中位 13.3 / p95 13.4（tris ≈3.9 万、calls ≈132–138）。
+- **验收**（2026-12-31，`?dev=1`，`?nosw=1`）：`node --check` 通过；三区野生战（B-01 暗绒 / B-02 渊夜兽 / B-03 尘镜灵）+ 首领战（锈蚀的看守兽）截图正常，console error 0；出手/受击/束缚/诱饵/捕获/倒下/换兽/撤退/连战回归通过；镜头遮挡修复前后对比截图；FPS：桌面战斗待机 179 帧中位 13.3ms / p95 13.4 / 最大 13.4，出手过程 219 帧中位 13.3 / 最大 13.6；竖屏 390×844 iframe 149 帧中位 13.3 / p95 13.4（tris ≈3.9 万、calls ≈132–138）。
 - **注意**：Service Worker 缓存名升到 `guangyuan3088-v4`；本地调试可加 `?nosw=1` 跳过 Service Worker 注册（避免读到旧缓存）。
+
+## 修复：拖动镜头后 WASD 方向错误（2026-12-31）
+
+- **现象**：拖动镜头（环绕）之后按 WASD，角色不再朝屏幕上的前 / 后 / 左 / 右走，方向会随镜头角度偏掉；只有默认视角（az = 0）是对的。
+- **原因**：`diorama3d.js` 里「输入 → 世界方向」的旋转写反了：`wx = nx·cos az − nz·sin az, wz = nx·sin az + nz·cos az`。相机在 `target + (sin az, cos az)·d` 处，屏幕前方应是 `(−sin az, −cos az)`、屏幕右方是 `(cos az, −sin az)`。
+- **修复**：改成 `wx = nx·cos az + nz·sin az, wz = −nx·sin az + nz·cos az`。
+- **验收**：`setOrbit(0.6)` / `setOrbit(−0.8)` / `0` 下分别按 W / A / S / D，位移方向与期望方向的点积均为 1.000（az=0 的 W 从出生点直走会撞到中央核心并沿边滑开，属正常碰撞滑行）。
+- **注意**：Service Worker 缓存名升到 `guangyuan3088-v5`。
