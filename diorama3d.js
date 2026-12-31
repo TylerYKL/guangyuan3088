@@ -36,6 +36,49 @@ const THEMES = {
   },
 };
 
+// 阶段 10：地图扩大（14.4×10.4 → 23.4×17.4）+ 四角建筑。
+// 尺寸集中在这里：地面、围墙、碰撞边界、镜头遮挡、光尘/雾的范围都从 MAP 取。
+const MAP = {
+  floorW: 23.4, floorD: 17.4,
+  hw: 11.5, hd: 8.5,           // 墙内沿 = 可行走边界（再减去玩家半径）
+  wallX: 11.71, wallZ: 8.71,   // 墙体中心线（厚 0.42）
+  gateZ: -9.7,                 // 北侧凹室中心（传送门拱门）
+  doorZ0: -10.9,               // 凹室最北端
+};
+// 四角建筑：每区 4 栋，位置与占地一致（碰撞统一），外观与名字按区域不同。
+// x,z 为中心；w×d 为占地；h 为墙身高度；top 为镜头遮挡用的总高；front 为门脸朝向（s 南 / n 北）。
+const BUILDINGS = {
+  'B-01': [
+    { x: -9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.55, top: 3.6, kind: 'block', name: '锈熄宿舍', front: 's', rows: 3, cols: 4 },
+    { x: 9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.0, top: 4.4, kind: 'tower', name: '旧钟楼', front: 's' },
+    { x: -9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.1, top: 3.0, kind: 'shop', name: '补给站', front: 'n' },
+    { x: 9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.35, top: 3.4, kind: 'block', name: '旧仓库', front: 'n', rows: 2, cols: 3 },
+  ],
+  'B-02': [
+    { x: -9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.0, top: 4.4, kind: 'tower', name: '冷却塔', front: 's' },
+    { x: 9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.45, top: 3.5, kind: 'block', name: '管线机房', front: 's', rows: 2, cols: 4 },
+    { x: -9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.1, top: 3.0, kind: 'shop', name: '控制室', front: 'n' },
+    { x: 9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.0, top: 3.2, kind: 'tank', name: '储液罐', front: 'n' },
+  ],
+  'B-03': [
+    { x: -9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.0, top: 4.4, kind: 'tower', name: '观星塔', front: 's' },
+    { x: 9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.2, top: 3.4, kind: 'temple', name: '裂隙圣殿', front: 's' },
+    { x: -9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.35, top: 3.4, kind: 'block', name: '守望者石屋', front: 'n', rows: 2, cols: 3 },
+    { x: 9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.2, top: 3.4, kind: 'temple', name: '祭坛遗址', front: 'n' },
+  ],
+};
+// 镜头遮挡用的建筑矩形（三区位置一致，top 取三区里最高的那栋）
+const BUILDING_RECTS = (() => {
+  const out = [], keys = Object.keys(BUILDINGS);
+  for (let i = 0; i < 4; i++) {
+    const list = keys.map((k) => BUILDINGS[k][i]).filter(Boolean);
+    if (!list.length) continue;
+    const b = list[0];
+    out.push({ x0: b.x - b.w / 2, x1: b.x + b.w / 2, z0: b.z - b.d / 2, z1: b.z + b.d / 2, top: Math.max(...list.map((x) => x.top || x.h + 1.2)) });
+  }
+  return out;
+})();
+
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const easeOutBack = (t) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2);
 const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -658,7 +701,7 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
 /* ================================================================
  * 三、建模：3D 地图（可行走的地下城区域）
  * ================================================================ */
-// 布局：矩形中央广场（x -7.2..7.2, z -5.2..5.2）+ 北侧凹室（传送门，门洞 x ±1.5, z -5.2）
+// 布局（阶段 10 扩大后）：中央广场 + 四角四栋建筑 + 环廊；北侧凹室（传送门，门洞 x ±1.5）
 // 每个区域地面贴图（CanvasTexture）不同：B-01 裂隙石板路 / B-02 金属格栅 / B-03 暗紫结界
 function buildMap(theme, key) {
   const root = grp(null);
@@ -674,13 +717,13 @@ function buildMap(theme, key) {
   const screen = glowMat(theme.accent2, 0.55);
   const WALL_H = 1.7, WALL_T = 0.42;
 
-  // —— 地面：主广场 + 门槛 ——
-  const floor = addMesh(root, new THREE.BoxGeometry(14.4, 0.3, 10.4), stoneDark, 0, -0.15, 0);
+  // —— 地面：主广场 + 环廊 + 门槛（整块 23.4 × 17.4） ——
+  const floor = addMesh(root, new THREE.BoxGeometry(MAP.floorW, 0.3, MAP.floorD), stoneDark, 0, -0.15, 0);
   floor.receiveShadow = true;
   const floorTex = makeFloorTexture(key, theme);
   if (floorTex) {
     const fm = new THREE.MeshStandardMaterial({ map: floorTex, color: 0xffffff, roughness: 0.86, metalness: 0.16 });
-    const top = addMesh(root, new THREE.PlaneGeometry(14.4, 10.4), fm, 0, 0.001, 0);
+    const top = addMesh(root, new THREE.PlaneGeometry(MAP.floorW, MAP.floorD), fm, 0, 0.001, 0);
     top.rotation.x = -Math.PI / 2;
     top.castShadow = false;
   }
@@ -688,6 +731,9 @@ function buildMap(theme, key) {
   const trimMat = glowMat(theme.accent2, 0.22);
   for (const z of [-4.6, 4.6]) addMesh(root, new THREE.BoxGeometry(14.4, 0.02, 0.035), trimMat, 0, 0.012, z);
   for (const x of [-6.9, 6.9]) addMesh(root, new THREE.BoxGeometry(0.035, 0.02, 10.4), trimMat, x, 0.012, 0);
+  // 外圈镶边（新地图边界）
+  for (const z of [-(MAP.hd - 0.25), MAP.hd - 0.25]) addMesh(root, new THREE.BoxGeometry(MAP.floorW - 0.5, 0.02, 0.035), trimMat, 0, 0.012, z);
+  for (const x of [-(MAP.hw - 0.25), MAP.hw - 0.25]) addMesh(root, new THREE.BoxGeometry(0.035, 0.02, MAP.floorD - 0.5), trimMat, x, 0.012, 0);
   // 中央能量回路圆环
   const loop = addMesh(root, new THREE.TorusGeometry(2.1, 0.02, 6, 72), neon2, 0, 0.02, 1.0);
   loop.rotation.x = Math.PI / 2;
@@ -703,33 +749,34 @@ function buildMap(theme, key) {
     walls.push({ x, z, w, d });
     return m;
   }
-  wallBlock(0, 5.21, 14.6, WALL_T);          // 南墙
-  wallBlock(-7.21, 0, WALL_T, 10.4);         // 西墙
-  wallBlock(7.21, 0, WALL_T, 10.4);          // 东墙
-  wallBlock(-4.35, -5.21, 5.7, WALL_T);      // 北墙左段（x -7.2..-1.5）
-  wallBlock(4.35, -5.21, 5.7, WALL_T);       // 北墙右段（x 1.5..7.2）
+  const nseg = (MAP.floorW / 2 - 1.5) / 2;   // 北墙单段长
+  wallBlock(0, MAP.wallZ, MAP.floorW + 0.2, WALL_T);            // 南墙
+  wallBlock(-MAP.wallX, 0, WALL_T, MAP.floorD);                  // 西墙
+  wallBlock(MAP.wallX, 0, WALL_T, MAP.floorD);                   // 东墙
+  wallBlock(-(1.5 + nseg), -MAP.wallZ, nseg, WALL_T);            // 北墙左段（x -11.7..-1.5）
+  wallBlock(1.5 + nseg, -MAP.wallZ, nseg, WALL_T);               // 北墙右段（x 1.5..11.7）
   // 北墙门洞两侧的方柱 + 门楣
   for (const s of [-1, 1]) {
-    addMesh(root, new THREE.BoxGeometry(0.5, 2.5, 0.62), metal, s * 1.72, 1.25, -5.2);
-    addMesh(root, new THREE.BoxGeometry(0.58, 0.12, 0.7), neon, s * 1.72, 2.52, -5.2);
+    addMesh(root, new THREE.BoxGeometry(0.5, 2.5, 0.62), metal, s * 1.72, 1.25, -MAP.hd - 0.2);
+    addMesh(root, new THREE.BoxGeometry(0.58, 0.12, 0.7), neon, s * 1.72, 2.52, -MAP.hd - 0.2);
   }
-  addMesh(root, new THREE.BoxGeometry(3.9, 0.34, 0.5), metalDark, 0, 2.78, -5.2);
-  addMesh(root, new THREE.BoxGeometry(3.4, 0.05, 0.52), neon2, 0, 2.61, -5.2);
+  addMesh(root, new THREE.BoxGeometry(3.9, 0.34, 0.5), metalDark, 0, 2.78, -MAP.hd - 0.2);
+  addMesh(root, new THREE.BoxGeometry(3.4, 0.05, 0.52), neon2, 0, 2.61, -MAP.hd - 0.2);
 
   // 墙面装饰：规律分布的壁灯（小发光块 + 灯带）
-  for (const x of [-5.2, -2.6, 2.6, 5.2]) {
-    addMesh(root, new THREE.BoxGeometry(0.5, 0.28, 0.08), metalDark, x, 1.05, 4.99);
-    addMesh(root, new THREE.BoxGeometry(0.34, 0.12, 0.03), neon, x, 1.05, 4.94);
+  for (const x of [-6.9, -4.6, -2.3, 2.3, 4.6, 6.9]) {
+    addMesh(root, new THREE.BoxGeometry(0.5, 0.28, 0.08), metalDark, x, 1.05, MAP.hd - 0.01);
+    addMesh(root, new THREE.BoxGeometry(0.34, 0.12, 0.03), neon, x, 1.05, MAP.hd - 0.06);
   }
-  for (const z of [-3.4, -1.2, 1.2, 3.4]) {
+  for (const z of [-4.8, -3.2, -1.6, 0, 1.6, 3.2, 4.8]) {
     for (const s of [-1, 1]) {
-      addMesh(root, new THREE.BoxGeometry(0.08, 0.28, 0.5), metalDark, s * 6.99, 1.05, z);
-      addMesh(root, new THREE.BoxGeometry(0.03, 0.12, 0.34), neon, s * 6.94, 1.05, z);
+      addMesh(root, new THREE.BoxGeometry(0.08, 0.28, 0.5), metalDark, s * (MAP.hw - 0.01), 1.05, z);
+      addMesh(root, new THREE.BoxGeometry(0.03, 0.12, 0.34), neon, s * (MAP.hw - 0.06), 1.05, z);
     }
   }
 
   // —— 北侧凹室 + 传送门拱门 ——
-  const gate = grp(root, 0, 0, -6.1);
+  const gate = grp(root, 0, 0, MAP.gateZ);
   addMesh(gate, new THREE.TorusGeometry(1.3, 0.11, 10, 56, Math.PI), mat(0x2c2a3c, { rough: 0.44, metal: 0.78 }), 0, 0, 0);
   addMesh(gate, new THREE.TorusGeometry(1.15, 0.02, 6, 56, Math.PI), neon, 0, 0.02, 0.02);
   addMesh(gate, new THREE.BoxGeometry(0.4, 0.3, 0.5), metal, -1.3, 0.15, 0);
@@ -753,7 +800,7 @@ function buildMap(theme, key) {
   const gateLight = new THREE.PointLight(theme.portal, 0.9, 7, 2);
   gateLight.position.set(0, 1.5, 0.6); gate.add(gateLight);
   // 凹室地面暖光
-  const alcovePlate = addMesh(root, new THREE.BoxGeometry(4.0, 0.04, 2.2), stoneDark, 0, -0.01, -6.1);
+  const alcovePlate = addMesh(root, new THREE.BoxGeometry(4.0, 0.04, 2.2), stoneDark, 0, -0.01, MAP.gateZ);
 
   // —— 中央装置：能量核心（地台上，可绕行） ——
   const corePlinth = grp(root, 0, 0, 1.0);
@@ -808,7 +855,7 @@ function buildMap(theme, key) {
     const barGlow = glowMat(theme.accent, 1.5);
     for (const s of [-1, 1]) {
       const k = s < 0 ? 'L' : 'R';
-      br.bone('board' + k, null, s * 6.95, 2.5, -1.0, 0, s * -0.42, 0);
+      br.bone('board' + k, null, s * (MAP.hw - 0.05), 2.5, -1.0, 0, s * -0.42, 0);
       br.addLocal(new THREE.BoxGeometry(1.5, 0.95, 0.07), metalDark, 'board' + k, 0, 0, 0);
       br.addLocal(new THREE.BoxGeometry(1.32, 0.78, 0.02), screen, 'board' + k, 0, 0, 0.05);
       for (let j = 0; j < 3; j++) br.addLocal(new THREE.BoxGeometry(0.62 - j * 0.14, 0.05, 0.01), barGlow, 'board' + k, -0.28 + j * 0.05, 0.22 - j * 0.2, 0.065);
@@ -825,11 +872,11 @@ function buildMap(theme, key) {
   // —— 管线：贴墙走线 + 地面接箍 ——
   for (const s of [-1, 1]) {
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(s * 7.0, 0.25, 4.6),
-      new THREE.Vector3(s * 7.0, 0.25, 2.6),
-      new THREE.Vector3(s * 6.6, 0.25, 1.6),
-      new THREE.Vector3(s * 6.4, 0.55, 0.4),
-      new THREE.Vector3(s * 6.2, 0.8, -1.6),
+      new THREE.Vector3(s * (MAP.hw - 0.28), 0.25, 5.3),
+      new THREE.Vector3(s * (MAP.hw - 0.28), 0.25, 3.0),
+      new THREE.Vector3(s * (MAP.hw - 0.62), 0.25, 1.4),
+      new THREE.Vector3(s * (MAP.hw - 1.0), 0.55, -0.6),
+      new THREE.Vector3(s * (MAP.hw - 1.3), 0.8, -2.6),
     ]);
     addMesh(root, new THREE.TubeGeometry(curve, 40, 0.085, 8, false), mat(0x5a6b8c, { rough: 0.35, metal: 0.85 }), 0, 0, 0);
     for (const t of [0.15, 0.55, 0.9]) {
@@ -841,8 +888,9 @@ function buildMap(theme, key) {
 
   // —— 悬浮水晶（空中，位于可行走区上方） ——
   const crystals = [];
-  const crystalSpots = [[-4.4, 2.5, 1.2, 0.22], [4.6, 2.8, 0.4, 0.2], [-2.4, 3.0, -2.6, 0.16], [2.8, 3.2, -2.8, 0.18], [0.2, 3.3, 2.2, 0.18], [-3.6, 2.2, -0.6, 0.13]];
-  // 骨骼蒙皮：6 根 crystal 骨骼，各自浮动/自转
+  const crystalSpots = [[-4.4, 2.5, 1.2, 0.22], [4.6, 2.8, 0.4, 0.2], [-2.4, 3.0, -2.6, 0.16], [2.8, 3.2, -2.8, 0.18], [0.2, 3.3, 2.2, 0.18], [-3.6, 2.2, -0.6, 0.13],
+    [9.2, 2.4, 3.6, 0.2], [-9.2, 2.4, -3.6, 0.2], [3.6, 3.0, -7.0, 0.16], [-3.6, 3.0, 7.0, 0.16]];
+  // 骨骼蒙皮：每根 crystal 一根骨骼，各自浮动/自转
   {
     const cr = SkinRig();
     crystalSpots.forEach(([x, y, z, r], i) => {
@@ -897,7 +945,7 @@ function buildMap(theme, key) {
   const steam = [], rocks = [];
   if (key === 'B-02') {
     // 一面冷却主管：粗管 + 阀门 + 冷凝滴
-    const pipeRoot = grp(root, -6.2, 0, 0.6);
+    const pipeRoot = grp(root, -11.3, 0, 0.6);
     addMesh(pipeRoot, new THREE.CylinderGeometry(0.2, 0.2, 3.2, 14), mat(0x4a6a80, { rough: 0.32, metal: 0.85 }), 0, 1.6, 0);
     pipeRoot.rotation.x = Math.PI / 2; pipeRoot.position.y = 0.9;
     for (const zz of [-1.1, 0, 1.1]) addMesh(pipeRoot, new THREE.TorusGeometry(0.24, 0.03, 6, 18), neon, 0, 1.6, zz).rotation.x = Math.PI / 2;
@@ -907,12 +955,12 @@ function buildMap(theme, key) {
     const steamMat = mat(0xcfe8f5, { rough: 0.5, metal: 0.0, emissive: 0x9fd3dc, ei: 0.6, transparent: true, opacity: 0.22 });
     const sr = SkinRig();
     for (let i = 0; i < 3; i++) {
-      sr.bone('steam' + i, null, -5.9 + i * 0.2, 1.2 + i * 0.35, 4.1 - i * 0.12);
+      sr.bone('steam' + i, null, -10.9 + i * 0.2, 1.2 + i * 0.35, 1.4 - i * 0.12);
       sr.addLocal(new THREE.SphereGeometry(0.26 + i * 0.06, 12, 10), steamMat, 'steam' + i);
     }
     const sbuilt = sr.build('steam');
     root.add(sbuilt.group);
-    for (let i = 0; i < 3; i++) steam.push({ bone: sbuilt.bones['steam' + i], baseX: -5.9 + i * 0.2, baseZ: 4.1 - i * 0.12 });
+    for (let i = 0; i < 3; i++) steam.push({ bone: sbuilt.bones['steam' + i], baseX: -10.9 + i * 0.2, baseZ: 1.4 - i * 0.12 });
   } else if (key === 'B-03') {
     // 裂隙浮石：几块悬浮的暗紫石块，呼吸般上下浮动
     // 骨骼蒙皮：每块浮石 rock → ring 两骨骼链（浮石上下浮动/自转，光环跟随并摆动）
@@ -920,7 +968,7 @@ function buildMap(theme, key) {
     const rockGlow = glowMat(theme.accent, 1.6);
     const rr = SkinRig();
     for (let i = 0; i < 5; i++) {
-      const a = i / 5 * Math.PI * 2 + 0.4, rad = 3.4 + (i % 2) * 1.2;
+      const a = i / 5 * Math.PI * 2 + 0.4, rad = 5.5 + (i % 2) * 1.8;
       const rx0 = Math.cos(a) * rad, ry0 = 1.5 + (i % 3) * 0.7, rz0 = Math.sin(a) * rad * 0.8 - 1.5;
       rr.bone('rock' + i, null, rx0, ry0, rz0, i * 0.7, i * 1.1, i * 0.3);
       rr.addLocal(new THREE.IcosahedronGeometry(0.3 + (i % 3) * 0.12, 0), rockMat, 'rock' + i);
@@ -938,6 +986,187 @@ function buildMap(theme, key) {
       addMesh(post, new THREE.CylinderGeometry(0.06, 0.08, 1.9, 8), mat(0x3a3022, { rough: 0.5, metal: 0.6 }), 0, 0.95, 0);
       addMesh(post, new THREE.SphereGeometry(0.16, 14, 12), lampMat, 0, 1.98, 0);
       props.push(post);
+    }
+  }
+
+  // —— 四角建筑（阶段 10）：每区 4 栋，带窗灯、门与名牌 ——
+  {
+    const winSlots = [];
+    const plateCache = {};
+    const plateMat = (text) => {
+      if (plateCache[text]) return plateCache[text];
+      try {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+        const g2 = c.getContext('2d');
+        if (!g2) return null;
+        g2.fillStyle = 'rgba(10,9,15,0.92)'; g2.fillRect(0, 0, 256, 64);
+        const col = '#' + theme.accent.toString(16).padStart(6, '0');
+        g2.strokeStyle = col; g2.lineWidth = 4; g2.strokeRect(3, 3, 250, 58);
+        g2.fillStyle = col; g2.font = 'bold 30px "Microsoft YaHei","PingFang SC",sans-serif';
+        g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(text, 128, 34);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        plateCache[text] = new THREE.MeshBasicMaterial({ map: t, transparent: true });
+        return plateCache[text];
+      } catch (e) { return null; }
+    };
+    const addNamePlate = (bg, b, y) => {
+      const m = plateMat(b.name);
+      if (!m) return;
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.44), m);
+      pl.position.set(0, y, b.d / 2 + 0.06);
+      bg.add(pl);
+    };
+    const addDoor = (bg, fz, D, B0, dx = 0) => {
+      const z = fz * (D / 2 + 0.035);
+      addMesh(bg, new THREE.BoxGeometry(0.88, 1.14, 0.08), metalDark, dx, B0 + 0.57, z);
+      addMesh(bg, new THREE.BoxGeometry(0.64, 0.94, 0.06), glowMat(theme.accent2, 0.8), dx, B0 + 0.47, z + fz * 0.02);
+      addMesh(bg, new THREE.BoxGeometry(1.02, 0.07, 0.12), neon, dx, B0 + 1.2, z);
+    };
+    const pushWindows = (b, rows, y0, dy, cols, ww, wh, skipFront) => {
+      const W = b.w, D = b.d;
+      for (let r = 0; r < rows; r++) {
+        const y = y0 + r * dy;
+        if (!skipFront) for (let c = 0; c < cols; c++) {
+          const u = ((c + 0.5) / cols - 0.5) * (W - 0.8);
+          if (Math.abs(u) < 0.62) continue;      // 中间留给门
+          winSlots.push({ x: b.x + u, y, z: b.z + D / 2 + 0.025, w: ww, h: wh, ry: 0, lit: ((r * 3 + c * 5) % 7) < 4 });
+          winSlots.push({ x: b.x + u, y, z: b.z - D / 2 - 0.025, w: ww, h: wh, ry: 0, lit: ((r * 5 + c * 3) % 7) < 3 });
+        }
+        const sc = Math.max(2, cols - 1);
+        for (let c = 0; c < sc; c++) {
+          const u = ((c + 0.5) / sc - 0.5) * (D - 0.8);
+          winSlots.push({ x: b.x + W / 2 + 0.025, y, z: b.z + u, w: ww, h: wh, ry: Math.PI / 2, lit: ((r + c) % 3) < 2 });
+          winSlots.push({ x: b.x - W / 2 - 0.025, y, z: b.z + u, w: ww, h: wh, ry: Math.PI / 2, lit: ((r * 2 + c) % 3) < 2 });
+        }
+      }
+    };
+
+    for (const b of (BUILDINGS[key] || BUILDINGS['B-01'])) {
+      const bg = grp(root, b.x, 0, b.z);
+      const W = b.w, D = b.d, H = b.h, B0 = 0.18;
+      const fz = b.front === 'n' ? -1 : 1;
+      addMesh(bg, new THREE.BoxGeometry(W + 0.26, B0, D + 0.26), metalDark, 0, B0 / 2, 0);
+
+      if (b.kind === 'block') {
+        addMesh(bg, new THREE.BoxGeometry(W, H, D), stone, 0, B0 + H / 2, 0);
+        const rows = b.rows || 2;
+        for (let r = 1; r < rows; r++) addMesh(bg, new THREE.BoxGeometry(W + 0.06, 0.06, D + 0.06), metalDark, 0, B0 + (H / rows) * r, 0);
+        addMesh(bg, new THREE.BoxGeometry(W + 0.26, 0.16, D + 0.26), metalDark, 0, B0 + H + 0.08, 0);
+        addMesh(bg, new THREE.BoxGeometry(W + 0.26, 0.2, 0.12), stoneDark, 0, B0 + H + 0.26, D / 2 + 0.07);
+        addMesh(bg, new THREE.BoxGeometry(W + 0.26, 0.2, 0.12), stoneDark, 0, B0 + H + 0.26, -D / 2 - 0.07);
+        addMesh(bg, new THREE.BoxGeometry(0.12, 0.2, D + 0.26), stoneDark, W / 2 + 0.07, B0 + H + 0.26, 0);
+        addMesh(bg, new THREE.BoxGeometry(0.12, 0.2, D + 0.26), stoneDark, -W / 2 - 0.07, B0 + H + 0.26, 0);
+        // 屋顶机组 + 天线灯
+        addMesh(bg, new THREE.BoxGeometry(W * 0.3, 0.42, D * 0.32), metal, -W * 0.17, B0 + H + 0.4, 0);
+        addMesh(bg, new THREE.CylinderGeometry(0.035, 0.045, 0.85, 6), metalDark, W * 0.22, B0 + H + 0.6, D * 0.08);
+        addMesh(bg, new THREE.SphereGeometry(0.09, 10, 8), glowMat(theme.accent, 2.0), W * 0.22, B0 + H + 1.04, D * 0.08);
+        addDoor(bg, fz, D, B0);
+        pushWindows(b, rows, B0 + 0.82, (H - 0.9) / Math.max(1, rows), b.cols || 4, 0.34, 0.28, false);
+        addNamePlate(bg, b, B0 + H - 0.28);
+      } else if (b.kind === 'tower') {
+        addMesh(bg, new THREE.BoxGeometry(W, H, D), stone, 0, B0 + H / 2, 0);
+        addMesh(bg, new THREE.BoxGeometry(W + 0.2, 0.14, D + 0.2), metalDark, 0, B0 + H + 0.07, 0);
+        const uW = W * 0.6, uH = 1.05;
+        addMesh(bg, new THREE.BoxGeometry(uW, uH, uW), stone, 0, B0 + H + 0.14 + uH / 2, 0);
+        addMesh(bg, new THREE.BoxGeometry(uW + 0.16, 0.1, uW + 0.16), metalDark, 0, B0 + H + 0.14 + uH + 0.05, 0);
+        const roofH = 0.85, roofY = B0 + H + 0.14 + uH + 0.1 + roofH / 2;
+        const roof = addMesh(bg, new THREE.ConeGeometry(uW * 0.82, roofH, 4), mat(0x3a2c1c, { rough: 0.7, metal: 0.25 }), 0, roofY, 0);
+        roof.rotation.y = Math.PI / 4;
+        addMesh(bg, new THREE.SphereGeometry(0.1, 12, 10), glowMat(theme.accent, 2.2), 0, roofY + roofH / 2 + 0.05, 0);
+        // 钟面
+        const cy = B0 + H * 0.78;
+        addMesh(bg, new THREE.CircleGeometry(0.3, 32), glowMat(theme.accent, 0.75), 0, cy, D / 2 + 0.03);
+        addMesh(bg, new THREE.TorusGeometry(0.3, 0.035, 8, 32), neon, 0, cy, D / 2 + 0.05);
+        addMesh(bg, new THREE.BoxGeometry(0.045, 0.2, 0.03), metalDark, 0, cy + 0.07, D / 2 + 0.07);
+        addMesh(bg, new THREE.BoxGeometry(0.14, 0.045, 0.03), metalDark, 0.05, cy, D / 2 + 0.07);
+        for (const s of [-1, 1]) {
+          addMesh(bg, new THREE.BoxGeometry(0.05, 0.5, 0.22), glowMat(theme.accent, 1.0), s * (W / 2 + 0.03), B0 + 1.1, 0.5);
+          addMesh(bg, new THREE.BoxGeometry(0.05, 0.5, 0.22), glowMat(theme.accent, 1.0), s * (W / 2 + 0.03), B0 + 1.1, -0.5);
+          addMesh(bg, new THREE.BoxGeometry(0.2, 0.32, 0.04), glowMat(theme.accent, 1.1), s * uW * 0.28, B0 + H + 0.14 + uH * 0.5, uW / 2 + 0.02);
+        }
+        addDoor(bg, fz, D, B0);
+        addNamePlate(bg, b, B0 + H - 0.26);
+      } else if (b.kind === 'shop') {
+        addMesh(bg, new THREE.BoxGeometry(W, H, D), stone, 0, B0 + H / 2, 0);
+        addMesh(bg, new THREE.BoxGeometry(W + 0.22, 0.14, D + 0.22), metalDark, 0, B0 + H + 0.07, 0);
+        const awnM = mat(theme.accent2, { rough: 0.6, metal: 0.15, emissive: theme.accent2, ei: 0.22 });
+        for (let i = 0; i < 6; i++) {
+          const aw = (W * 0.88) / 6;
+          const a = addMesh(bg, new THREE.BoxGeometry(aw * 0.94, 0.06, 0.62), i % 2 ? awnM : metalDark, -W * 0.44 + aw * (i + 0.5), B0 + 1.5, fz * (D / 2 + 0.27));
+          a.rotation.x = fz * -0.28;
+        }
+        addMesh(bg, new THREE.BoxGeometry(W * 0.52, 0.62, 0.05), glowMat(theme.accent, 1.0), -W * 0.19, B0 + 0.9, fz * (D / 2 + 0.03));
+        addMesh(bg, new THREE.BoxGeometry(W * 0.52 + 0.1, 0.07, 0.1), metalDark, -W * 0.19, B0 + 1.24, fz * (D / 2 + 0.04));
+        addMesh(bg, new THREE.BoxGeometry(W * 0.52 + 0.1, 0.07, 0.1), metalDark, -W * 0.19, B0 + 0.56, fz * (D / 2 + 0.04));
+        addDoor(bg, fz, D, B0, W * 0.28);
+        pushWindows(b, 1, B0 + 1.2, 0.3, 3, 0.3, 0.26, true);
+        addNamePlate(bg, b, B0 + H - 0.26);
+      } else if (b.kind === 'temple') {
+        addMesh(bg, new THREE.BoxGeometry(W + 0.3, 0.24, D + 0.3), stoneDark, 0, 0.12, 0);
+        addMesh(bg, new THREE.BoxGeometry(W + 0.1, 0.16, D + 0.1), stone, 0, 0.32, 0);
+        const zf = fz * (D / 2 - 0.55), zb = -fz * (D / 2 - 0.32);
+        addMesh(bg, new THREE.BoxGeometry(W * 0.82, 1.45, 0.26), stone, 0, 0.4 + 0.725, zb);
+        for (const px of [-W * 0.35, -W * 0.13, W * 0.13, W * 0.35]) {
+          addMesh(bg, new THREE.CylinderGeometry(0.13, 0.16, 1.45, 10), stone, px, 0.4 + 0.725, zf);
+          addMesh(bg, new THREE.BoxGeometry(0.36, 0.1, 0.36), metalDark, px, 0.45, zf);
+          addMesh(bg, new THREE.BoxGeometry(0.36, 0.1, 0.36), metalDark, px, 1.86, zf);
+        }
+        addMesh(bg, new THREE.BoxGeometry(W * 0.94, 0.18, D * 0.94), stoneDark, 0, 0.4 + 1.45 + 0.1, 0);
+        addMesh(bg, new THREE.BoxGeometry(W * 0.5, 0.16, D * 0.5), stone, 0, 0.4 + 1.45 + 0.27, 0);
+        const gem = addMesh(bg, new THREE.OctahedronGeometry(0.24, 0), crystal, 0, 1.25, 0);
+        gem.scale.set(1, 1.6, 1);
+        addMesh(bg, new THREE.TorusGeometry(0.4, 0.02, 6, 24), neon, 0, 1.25, 0).rotation.x = Math.PI / 2;
+        for (const s of [-1, 1]) addMesh(bg, new THREE.BoxGeometry(0.18, 0.5, 0.18), glowMat(theme.accent, 1.4), s * (W * 0.35), 0.55, zf + fz * 0.3);
+        addNamePlate(bg, b, 0.4 + 1.45 + 0.55);
+      } else if (b.kind === 'tank') {
+        addMesh(bg, new THREE.BoxGeometry(W * 0.86, 0.2, D * 0.86), stoneDark, 0, 0.1, 0);
+        for (const [dx, dz, rr, hh] of [[-0.85, 0.25, 0.82, 2.1], [0.85, -0.35, 0.72, 1.8]]) {
+          const tm = mat(0x2b4a63, { rough: 0.32, metal: 0.8 });
+          addMesh(bg, new THREE.CylinderGeometry(rr, rr, hh, 20), tm, dx, 0.2 + hh / 2, dz);
+          const cap = addMesh(bg, new THREE.SphereGeometry(rr, 20, 12), tm, dx, 0.2 + hh, dz);
+          cap.scale.set(1, 0.55, 1);
+          for (const yy of [0.2 + hh * 0.3, 0.2 + hh * 0.62, 0.2 + hh * 0.9]) addMesh(bg, new THREE.TorusGeometry(rr + 0.02, 0.028, 6, 26), neon, dx, yy, dz).rotation.x = Math.PI / 2;
+          addMesh(bg, new THREE.CylinderGeometry(0.07, 0.07, 0.3, 8), metalDark, dx, 0.2 + hh + rr * 0.5, dz);
+        }
+        addMesh(bg, new THREE.BoxGeometry(1.9, 0.14, 0.16), metalDark, 0, 1.9, -0.05);
+        addNamePlate(bg, b, 2.75);
+      }
+    }
+
+    // 窗灯：InstancedMesh 两种材质（亮 / 暗）
+    if (winSlots.length) {
+      const wgeo = new THREE.BoxGeometry(1, 1, 0.06);
+      const litMat = glowMat(theme.accent, 1.05);
+      const dimMat = mat(0x0c0e16, { rough: 0.35, metal: 0.5 });
+      const lit = winSlots.filter((s) => s.lit), dim = winSlots.filter((s) => !s.lit);
+      const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e4 = new THREE.Euler(), v4 = new THREE.Vector3(), s4 = new THREE.Vector3();
+      const putWin = (arr, material) => {
+        if (!arr.length) return;
+        const im = new THREE.InstancedMesh(wgeo, material, arr.length);
+        for (let i = 0; i < arr.length; i++) {
+          const s = arr[i];
+          e4.set(0, s.ry, 0); q4.setFromEuler(e4);
+          v4.set(s.x, s.y, s.z); s4.set(s.w, s.h, 1);
+          m4.compose(v4, q4, s4);
+          im.setMatrixAt(i, m4);
+        }
+        im.instanceMatrix.needsUpdate = true;
+        im.castShadow = false; im.receiveShadow = false;
+        root.add(im);
+      };
+      putWin(lit, litMat); putWin(dim, dimMat);
+    }
+  }
+
+  // —— 环廊灯柱（贴墙摆放，碰撞见 SOLIDS） ——
+  {
+    const ringGlow = glowMat(theme.accent, 1.8);
+    for (const [lx, lz] of [[-10.9, 0], [10.9, 0], [-4.8, -8.0], [4.8, -8.0], [-4.8, 8.0], [4.8, 8.0]]) {
+      addMesh(root, new THREE.CylinderGeometry(0.07, 0.1, 2.6, 8), metalDark, lx, 1.3, lz);
+      addMesh(root, new THREE.BoxGeometry(0.46, 0.1, 0.46), metal, lx, 2.62, lz);
+      addMesh(root, new THREE.SphereGeometry(0.16, 14, 12), ringGlow, lx, 2.78, lz);
+      const rg = addMesh(root, new THREE.TorusGeometry(0.26, 0.02, 6, 20), neon2, lx, 0.06, lz);
+      rg.rotation.x = Math.PI / 2;
     }
   }
 
@@ -963,6 +1192,8 @@ function buildMap(theme, key) {
     { id: key + '-a', x: -3.2, z: 2.4, type: 'crystal', label: '光尘结晶', icon: '✦', tint: theme.accent },
     { id: key + '-b', x: 3.4, z: -2.0, type: 'bait', label: '属性诱饵补给', icon: '◈', tint: theme.accent2 },
     { id: key + '-c', x: 0.0, z: -3.4, type: 'crystal', label: '光尘结晶', icon: '✦', tint: theme.portal },
+    { id: key + '-d', x: 10.2, z: 4.6, type: 'crystal', label: '光尘结晶', icon: '✦', tint: theme.accent },
+    { id: key + '-e', x: -10.2, z: 4.6, type: 'bait', label: '属性诱饵补给', icon: '◈', tint: theme.accent2 },
   ];
   // 骨骼蒙皮：每个拾取物一套 SkinRig（rigRoot → core 浮动/自转、ring 环绕、base 地面环脉动）
   for (const spot of PICKUP_SPOTS) {
@@ -1000,9 +1231,9 @@ function buildMap(theme, key) {
   const eventPoints = [];
   // 与 game.js ZONES[i].events 的坐标/名称一一对应（每区 2 个事件点）
   const EV_MAP = {
-    'B-01': { npc: { x: 4.6, z: 2.6, label: '流浪训练师 · 阿澈' }, stele: { x: -5.4, z: -2.6, label: '锈蚀石碑' } },
-    'B-02': { npc: { x: -4.8, z: 2.8, label: '管线工程师 · 洛' }, stele: { x: 5.0, z: -2.8, label: '冷却石碑' } },
-    'B-03': { npc: { x: -4.4, z: -2.9, label: '渊行者 · 岚' }, stele: { x: 4.6, z: 2.9, label: '裂隙石碑' } }
+    'B-01': { npc: { x: 8.6, z: 2.4, label: '流浪训练师 · 阿澈' }, stele: { x: -8.6, z: -2.4, label: '锈蚀石碑' } },
+    'B-02': { npc: { x: -8.6, z: 2.4, label: '管线工程师 · 洛' }, stele: { x: 8.6, z: -2.4, label: '冷却石碑' } },
+    'B-03': { npc: { x: -8.6, z: -2.4, label: '渊行者 · 岚' }, stele: { x: 8.6, z: 2.4, label: '裂隙石碑' } }
   };
   const spotsFor = EV_MAP[key] || EV_MAP['B-01'];
   const EVENT_SPOTS = [
@@ -1146,7 +1377,7 @@ function createDiorama() {
   // —— 场景（背景透明，叠加在 CSS 渐变之上）——
   const scene = new THREE.Scene();
   // 雾（线性雾，拉远层次；颜色稍后按主题切换）
-  scene.fog = new THREE.Fog(0x0e0c14, 14, 34);
+  scene.fog = new THREE.Fog(0x0e0c14, 24, 60);
 
   // —— 相机：正面略俯视的 3/4 视角，窗口比例自适应 ——
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 160);
@@ -1160,7 +1391,7 @@ function createDiorama() {
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
   }
-  const orbit = { az: 0, target: new THREE.Vector3(0, 1.05, 2.6), zoom: 1, baseDist: 9.6 };
+  const orbit = { az: 0, target: new THREE.Vector3(0, 1.05, 2.6), zoom: 1, baseDist: 27.5 };
   // —— 战斗 3D 状态（必须声明在 applyCamera 首次调用之前，避免 TDZ）——
   const battle3d = {
     active: false, enemy: null, enemySpecies: '', enemyIsBoss: false, enemyRef: null,
@@ -1173,14 +1404,39 @@ function createDiorama() {
   const camReturnFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
   let battleGlow = null;
   const _lookTmp = new THREE.Vector3();
+  // 阶段 10：探索镜头被四角建筑挡住时，沿视线把镜头往回收
+  function camBlockedByBuilding(cx, cy, cz, px, py, pz) {
+    for (const r of BUILDING_RECTS) {
+      if (px > r.x0 - 0.3 && px < r.x1 + 0.3 && pz > r.z0 - 0.3 && pz < r.z1 + 0.3 && py < r.top + 0.3) return true;
+      for (let i = 1; i <= 14; i++) {
+        const t = i / 14;
+        const x = cx + (px - cx) * t, y = cy + (py - cy) * t, z = cz + (pz - cz) * t;
+        if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && y < r.top) return true;
+      }
+    }
+    return false;
+  }
+  let exploreDistNow = 0;
   function applyCamera() {
     // 战斗 3D：镜头由 updateBattleCamera 驱动
     if (battle3d.active) { camera.position.copy(bcam.pos); camera.lookAt(bcam.look); return; }
-    const dist = orbit.baseDist * (orbit.zoom || 1);
+    const want = orbit.baseDist * (orbit.zoom || 1);
     const pitch = 0.84; // 约 48° 俯视：拉近后角色与细节都在画面里
-    const px = orbit.target.x + Math.sin(orbit.az) * Math.cos(pitch) * dist;
-    const py = orbit.target.y + Math.sin(pitch) * dist;
-    const pz = orbit.target.z + Math.cos(orbit.az) * Math.cos(pitch) * dist;
+    let dist = want;
+    for (let k = 0; k < 30; k++) {
+      const d = want - k * 0.5;
+      if (d < 3.2) { dist = 3.2; break; }
+      const qx = orbit.target.x + Math.sin(orbit.az) * Math.cos(pitch) * d;
+      const qy = orbit.target.y + Math.sin(pitch) * d;
+      const qz = orbit.target.z + Math.cos(orbit.az) * Math.cos(pitch) * d;
+      if (!camBlockedByBuilding(orbit.target.x, orbit.target.y, orbit.target.z, qx, qy, qz)) { dist = d; break; }
+      dist = d;
+    }
+    if (exploreDistNow <= 0) exploreDistNow = dist;
+    exploreDistNow += (dist - exploreDistNow) * 0.22;
+    const px = orbit.target.x + Math.sin(orbit.az) * Math.cos(pitch) * exploreDistNow;
+    const py = orbit.target.y + Math.sin(pitch) * exploreDistNow;
+    const pz = orbit.target.z + Math.cos(orbit.az) * Math.cos(pitch) * exploreDistNow;
     if (camReturn > 0) {
       // 战斗结束：从战斗镜头平滑滑回探索镜头
       const k = 1 - camReturn;
@@ -1216,9 +1472,9 @@ function createDiorama() {
   key.position.set(5.5, 9, 6);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
-  key.shadow.camera.left = -16; key.shadow.camera.right = 16;
-  key.shadow.camera.top = 12; key.shadow.camera.bottom = -12;
-  key.shadow.camera.near = 1; key.shadow.camera.far = 46;
+  key.shadow.camera.left = -20; key.shadow.camera.right = 20;
+  key.shadow.camera.top = 15; key.shadow.camera.bottom = -15;
+  key.shadow.camera.near = 1; key.shadow.camera.far = 60;
   key.shadow.bias = -0.0005; key.shadow.normalBias = 0.04;
   scene.add(key);
   const fill = new THREE.DirectionalLight(0x8fa8d8, 0.55);
@@ -1420,12 +1676,12 @@ function createDiorama() {
   }
 
   // 战斗镜头：从训练师身后斜上方看向敌方；画面中上留给角色、下方留给操作区
-  // 与 SOLIDS 一一对应的障碍顶高（立柱 3.3 / 核心 0.85 / 冷却罐 1.55 / 招牌 1.5 / 通风口 0.2）
-  const CAM_SOLID_TOP = [3.3, 3.3, 3.3, 3.3, 0.85, 1.55, 1.5, 0.2, 0.2];
+  // 障碍顶高写在 SOLIDS 的 top 字段里（阶段 10 起）
   // 视线是否被立柱/围墙挡住（look → cam 线段）
   function battleCamBlocked(cx, lookY, cz, px, py, pz) {
     const dx = px - cx, dz = pz - cz, dy = py - lookY;
     const L2 = dx * dx + dz * dz || 1e-6;
+    if (camBlockedByBuilding(cx, lookY, cz, px, py, pz)) return true;
     for (let i = 0; i < SOLIDS.length; i++) {
       const s = SOLIDS[i];
       // 镜头本身不能贴着障碍（虽然视线越过柱顶，立柱也会怼在画面边缘）
@@ -1434,17 +1690,18 @@ function createDiorama() {
       const qx = cx + dx * t, qz = cz + dz * t;
       const rr = s.r + 0.28;
       if ((qx - s.x) * (qx - s.x) + (qz - s.z) * (qz - s.z) < rr * rr
-        && lookY + dy * t < (CAM_SOLID_TOP[i] ?? 3.3) + 0.25) return true;
+        && lookY + dy * t < (s.top ?? 3.3) + 0.25) return true;
     }
     // 围墙（高 1.7m、厚 0.42m）：镜头不能停在墙体里；到了墙外，视线必须越过墙顶
     const ax = Math.abs(px), az = Math.abs(pz);
-    if ((ax > 6.75 && ax < 7.8) || (az > 4.75 && az < 5.8)) return true;
-    if (ax > 7.0 || az > 5.0) {
+    const WX = MAP.hw, WZ = MAP.hd;
+    if ((ax > WX - 0.25 && ax < WX + 0.8) || (az > WZ - 0.25 && az < WZ + 0.8)) return true;
+    if (ax > WX || az > WZ) {
       let t = 1;
-      if (px > 7.0) t = Math.min(t, (7.0 - cx) / (px - cx));
-      if (px < -7.0) t = Math.min(t, (-7.0 - cx) / (px - cx));
-      if (pz > 5.0) t = Math.min(t, (5.0 - cz) / (pz - cz));
-      if (pz < -5.0) t = Math.min(t, (-5.0 - cz) / (pz - cz));
+      if (px > WX) t = Math.min(t, (WX - cx) / (px - cx));
+      if (px < -WX) t = Math.min(t, (-WX - cx) / (px - cx));
+      if (pz > WZ) t = Math.min(t, (WZ - cz) / (pz - cz));
+      if (pz < -WZ) t = Math.min(t, (-WZ - cz) / (pz - cz));
       if (lookY + dy * t < 1.95) return true;
     }
     return false;
@@ -1660,25 +1917,33 @@ function createDiorama() {
 
   /* ---------------- 玩家：可行走的地图角色 ---------------- */
   const PLAYER_R = 0.42;                        // 角色碰撞半径
-  const BOUNDS = { x0: -7.0 + PLAYER_R, x1: 7.0 - PLAYER_R, z0: -5.0 + PLAYER_R, z1: 5.0 - PLAYER_R };
-  const DOOR = { x0: -1.25, x1: 1.25, z0: -7.2 };   // 北侧门洞 + 凹室
-  const SOLIDS = [                              // 圆形障碍（立柱 / 核心 / 冷却罐 / 招牌柱 / 晶簇 / 通风口）
-    { x: -5.6, z: 3.6, r: 0.62 }, { x: 5.6, z: 3.6, r: 0.62 }, { x: -5.9, z: -2.6, r: 0.62 }, { x: 5.9, z: -2.6, r: 0.62 },
-    { x: 0, z: 1.0, r: 0.78 },
-    { x: -5.9, z: 4.3, r: 0.62 },
-    { x: 5.9, z: 4.4, r: 0.5 },
-    { x: 5.4, z: -4.1, r: 0.62 },
-    { x: -5.4, z: -3.9, r: 0.62 },
+  const BOUNDS = { x0: -MAP.hw + PLAYER_R, x1: MAP.hw - PLAYER_R, z0: -MAP.hd + PLAYER_R, z1: MAP.hd - PLAYER_R };
+  const DOOR = { x0: -1.25, x1: 1.25, z0: MAP.doorZ0 };   // 北侧门洞 + 凹室
+  const SOLIDS = [                              // 圆形障碍（立柱 / 核心 / 冷却罐 / 招牌柱 / 晶簇 / 通风口 / 环廊灯柱）
+    { x: -5.6, z: 3.6, r: 0.62, top: 3.3 }, { x: 5.6, z: 3.6, r: 0.62, top: 3.3 }, { x: -5.9, z: -2.6, r: 0.62, top: 3.3 }, { x: 5.9, z: -2.6, r: 0.62, top: 3.3 },
+    { x: 0, z: 1.0, r: 0.78, top: 0.85 },
+    { x: -5.9, z: 4.3, r: 0.62, top: 1.55 },
+    { x: 5.9, z: 4.4, r: 0.5, top: 1.5 },
+    { x: 5.4, z: -4.1, r: 0.62, top: 0.2 },
+    { x: -5.4, z: -3.9, r: 0.62, top: 0.2 },
+    // 环廊灯柱（阶段 10）
+    { x: -10.9, z: 0, r: 0.3, top: 3.0 }, { x: 10.9, z: 0, r: 0.3, top: 3.0 },
+    { x: -4.8, z: -8.0, r: 0.3, top: 3.0 }, { x: 4.8, z: -8.0, r: 0.3, top: 3.0 },
+    { x: -4.8, z: 8.0, r: 0.3, top: 3.0 }, { x: 4.8, z: 8.0, r: 0.3, top: 3.0 },
   ];
   function inAlcove(x) { return x > DOOR.x0 && x < DOOR.x1; }
   function walkable(x, z) {
     if (z <= DOOR.z0) {
       // 凹室（只允许门洞宽度范围内）
-      return x > DOOR.x0 + PLAYER_R * 0.3 && x < DOOR.x1 - PLAYER_R * 0.3 && z > DOOR.z0 && z < -4.6;
+      return x > DOOR.x0 + PLAYER_R * 0.3 && x < DOOR.x1 - PLAYER_R * 0.3 && z > DOOR.z0 && z < -MAP.hd + 0.1;
     }
     if (x < BOUNDS.x0 || x > BOUNDS.x1 || z > BOUNDS.z1) return false;
     // 北墙：除门洞外 z 不得低于 -5.0 + r
     if (z < BOUNDS.z0 && !inAlcove(x)) return false;
+    // 四角建筑：矩形碰撞（按玩家半径外扩）
+    for (const r of BUILDING_RECTS) {
+      if (x > r.x0 - PLAYER_R && x < r.x1 + PLAYER_R && z > r.z0 - PLAYER_R && z < r.z1 + PLAYER_R) return false;
+    }
     for (const s of SOLIDS) {
       const dx = x - s.x, dz = z - s.z;
       if (dx * dx + dz * dz < (s.r + PLAYER_R) * (s.r + PLAYER_R)) return false;
@@ -1822,9 +2087,9 @@ function createDiorama() {
   const dpos = new Float32Array(DUST * 3);
   const dseed = new Float32Array(DUST);
   for (let i = 0; i < DUST; i++) {
-    dpos[i * 3] = (Math.random() - 0.5) * 14.5;
-    dpos[i * 3 + 1] = Math.random() * 5.2 + 0.1;
-    dpos[i * 3 + 2] = (Math.random() - 0.5) * 11.5;
+    dpos[i * 3] = (Math.random() - 0.5) * MAP.floorW;
+    dpos[i * 3 + 1] = Math.random() * 6.5 + 0.1;
+    dpos[i * 3 + 2] = (Math.random() - 0.5) * MAP.floorD;
     dseed[i] = Math.random();
   }
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
@@ -2319,7 +2584,7 @@ function createDiorama() {
       const pos = dustGeo.attributes.position.array;
       for (let i = 0; i < DUST; i++) {
         const y = pos[i * 3 + 1] + dt * (0.12 + dseed[i] * 0.25);
-        pos[i * 3 + 1] = y > 5.2 ? 0.12 : y;
+        pos[i * 3 + 1] = y > 6.5 ? 0.12 : y;
       }
       dustGeo.attributes.position.needsUpdate = true;
     }
@@ -2434,7 +2699,7 @@ function createDiorama() {
     window.addEventListener('pointercancel', onUp);
     canvasEl.addEventListener('wheel', (ev) => {
       ev.preventDefault();
-      orbit.zoom = clamp((orbit.zoom || 1) * (ev.deltaY > 0 ? 1.08 : 0.93), 0.55, 1.45);
+      orbit.zoom = clamp((orbit.zoom || 1) * (ev.deltaY > 0 ? 1.08 : 0.93), 0.55, 1.9);
       applyCamera();
     }, { passive: false });
     const pickRay = new THREE.Raycaster();
@@ -2576,9 +2841,9 @@ if (diorama) {
     const emGeo = new THREE.BufferGeometry();
     const ep = new Float32Array(EN * 3), es = new Float32Array(EN), ese = new Float32Array(EN);
     for (let i = 0; i < EN; i++) {
-      ep[i * 3] = (rnd() - 0.5) * 15;
+      ep[i * 3] = (rnd() - 0.5) * 22;
       ep[i * 3 + 1] = rnd() * 4.5;
-      ep[i * 3 + 2] = (rnd() - 0.5) * 12;
+      ep[i * 3 + 2] = (rnd() - 0.5) * 16;
       es[i] = 0.3 + rnd() * 0.5;
       ese[i] = rnd() * 6.28;
     }
@@ -2606,14 +2871,14 @@ if (diorama) {
       return t;
     })();
     const fogs = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const m = new THREE.MeshBasicMaterial({
         map: fogTex, transparent: true, opacity: 0.20 + (i % 2) * 0.06,
         depthWrite: false, blending: THREE.AdditiveBlending
       });
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(12, 7), m);
+      const q = new THREE.Mesh(new THREE.PlaneGeometry(16, 10), m);
       q.rotation.x = -Math.PI / 2;
-      q.position.set(-8 + i * 4.2, 0.35 + (i % 2) * 0.25, -4.5 + (i % 3) * 3.4);
+      q.position.set(-11 + i * 4.4, 0.35 + (i % 2) * 0.25, -6 + (i % 3) * 5);
       q.renderOrder = 2;
       group.add(q);
       fogs.push({ m: q, speed: 0.05 + (i % 3) * 0.02, phase: i * 1.7 });
@@ -2653,7 +2918,7 @@ if (diorama) {
         // 夜雾：面片缓慢横移并循环
         for (const f of fogs) {
           f.m.position.x += dt * f.speed;
-          if (f.m.position.x > 9) f.m.position.x = -9;
+          if (f.m.position.x > 12) f.m.position.x = -12;
           f.m.material.opacity = 0.16 + Math.sin(t * 0.35 + f.phase) * 0.05;
         }
       },

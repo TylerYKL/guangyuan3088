@@ -93,12 +93,12 @@ const ZONES = [
     species: [ ['lumi', .34], ['umbry', .34], ['glint', .18], ['shade', .14] ],
     req: 0, boss: { id: 'glint', name: '锈蚀的看守兽', lv: 3, hpMul: 1.2, atkMul: 1.0 },
     events: [
-      { id: 'B-01-npc', type: 'npc', name: '流浪训练师 · 阿澈', icon: '人', x: 4.6, z: 2.6,
+      { id: 'B-01-npc', type: 'npc', name: '流浪训练师 · 阿澈', icon: '人', x: 8.6, z: 2.4,
         team: [ { id: 'umbry', lv: 2, name: '阿澈的暗绒' }, { id: 'lumi', lv: 2, name: '阿澈的微光萤' } ],
         intro: '「新来的？想在这片街区活下去，先过我这关。输了可别哭。」',
         win: '「不错，有几分训练师的样子。这些补给拿去，前面还有更难对付的东西。」',
         reward: { coins: 25, potions: 2 } },
-      { id: 'B-01-stele', type: 'stele', name: '锈蚀石碑', icon: '碑', x: -5.4, z: -2.6,
+      { id: 'B-01-stele', type: 'stele', name: '锈蚀石碑', icon: '碑', x: -8.6, z: -2.4,
         title: 'B-01 · 锈蚀石碑',
         text: '碑面残存着旧城的刻度：『第一缕光不是从天上来的，是有人在地下点燃的。』\n\n字迹被锈蚀吞去了一半，背面刻着一个小小的光纹。',
         reward: { crystals: 3 } }
@@ -107,12 +107,12 @@ const ZONES = [
     species: [ ['glint', .27], ['shade', .27], ['mirus', .23], ['noctis', .23] ],
     req: 1, boss: { id: 'noctis', name: '冷却管区的暴走体', lv: 5, hpMul: 1.25, atkMul: 1.05 },
     events: [
-      { id: 'B-02-npc', type: 'npc', name: '管线工程师 · 洛', icon: '人', x: -4.8, z: 2.8,
+      { id: 'B-02-npc', type: 'npc', name: '管线工程师 · 洛', icon: '人', x: -8.6, z: 2.4,
         team: [ { id: 'mirus', lv: 4, name: '洛的尘镜灵' }, { id: 'shade', lv: 4, name: '洛的影蛾' } ],
         intro: '「这片管区归我检修。你的队伍若不够硬，就别往深层走。」',
         win: '「行啊，连冷却管区的暴走体都难不住你了。收下吧，深层需要更多准备。」',
         reward: { coins: 45, potions: 3, crystals: 2 } },
-      { id: 'B-02-stele', type: 'stele', name: '冷却石碑', icon: '碑', x: 5.0, z: -2.8,
+      { id: 'B-02-stele', type: 'stele', name: '冷却石碑', icon: '碑', x: 8.6, z: -2.4,
         title: 'B-02 · 冷却石碑',
         text: '石碑被冷却液浸得发蓝：『光与暗本是一体。分开了，才有了训练师。』\n\n你发现碑文旁刻着一行小字：『把光还给整座地下城。』',
         reward: { crystals: 5 } }
@@ -121,12 +121,12 @@ const ZONES = [
     species: [ ['mirus', .2], ['noctis', .2], ['solara', .3], ['voidmaw', .3] ],
     req: 2, boss: { id: 'voidmaw', name: '终焉守卫 · 渊祖', lv: 8, hpMul: 1.35, atkMul: 1.1 },
     events: [
-      { id: 'B-03-npc', type: 'npc', name: '渊行者 · 岚', icon: '人', x: -4.4, z: -2.9,
+      { id: 'B-03-npc', type: 'npc', name: '渊行者 · 岚', icon: '人', x: -8.6, z: -2.4,
         team: [ { id: 'glint', lv: 7, name: '岚的烈光犬' }, { id: 'noctis', lv: 7, name: '岚的渊夜兽' }, { id: 'mirus', lv: 7, name: '岚的尘镜灵' } ],
         intro: '「走到这里的人不多。让我看看，你够不够格面对渊祖。」',
         win: '「很好。真正的光从不是等来的——去把它夺回来。」',
         reward: { coins: 70, potions: 3, crystals: 5 } },
-      { id: 'B-03-stele', type: 'stele', name: '裂隙石碑', icon: '碑', x: 4.6, z: 2.9,
+      { id: 'B-03-stele', type: 'stele', name: '裂隙石碑', icon: '碑', x: 8.6, z: 2.4,
         title: 'B-03 · 裂隙石碑',
         text: '裂隙边缘的石碑半浸在光里：『光渊之门不为强者而开，只为愿意把光分给别人的训练师而开。』\n\n碑前的裂隙微微发亮，仿佛在回应你。',
         reward: { crystals: 8 } }
@@ -876,7 +876,7 @@ function toast(msg, ms = 1900) {
 function collectPickup(id) {
   if (!id || state.pickups[id]) return false;
   state.pickups[id] = true;
-  if (id.endsWith('-b')) {
+  if (id.endsWith('-b') || id.endsWith('-e')) {
     state.baits += 2;
     toast('拾取补给箱：属性诱饵 +2');
   } else {
@@ -1057,7 +1057,7 @@ function renderBagSheet() {
     + '<div class="card"><div class="row"><b>急救凝胶</b><span class="pill cyan">×' + state.potions + '</span></div>'
     + '<p class="muted" style="margin:6px 0 0">战斗中回复出战怪兽约 45% HP。</p></div>'
     + '<div class="card"><div class="row"><b>光之水晶</b><span class="pill light">×' + state.crystals + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 0">地图上靠近发光物件会自动拾取：✦ 光尘结晶 +2 水晶，◈ 补给箱 +2 诱饵（每个区域 3 处，拾取后消失）。</p></div>'
+    + '<p class="muted" style="margin:6px 0 0">地图上靠近发光物件会自动拾取：✦ 光尘结晶 +2 水晶，◈ 补给箱 +2 诱饵（每个区域 5 处，拾取后消失）。</p></div>'
     + '<div class="card"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + ' · 水晶 ' + state.crystals + '</span></div>'
     + '<p class="muted" style="margin:6px 0 8px">用金币购买补给，或用水晶为全队回复。</p>'
     + '<div class="btn-row">'
@@ -1462,7 +1462,7 @@ const GUIDE_TIPS = [
   { k: '全灭', t: '队伍全灭不会丢进度：全队自动回满，只扣 10 金币。首领打不过可以反复消耗。' },
   { k: '能量', t: '开局只有 2 点能量，每行动一次 +1。耗 2 的大招先攒一回合再放，别空转。' },
   { k: '练级', t: '训练师升级会全队回满并送 2 诱饵 + 1 凝胶；多打野生怪升级比硬磕首领效率高。' },
-  { k: '补给', t: '每区有 3 个可拾取物：光尘结晶（水晶 +2）和补给箱（诱饵 +2），进新区域先绕着捡。' },
+  { k: '补给', t: '每区有 5 个可拾取物：光尘结晶（水晶 +2）和补给箱（诱饵 +2），进新区域先绕着捡。' },
   { k: '凝胶', t: '急救凝胶回复约 45% HP，别等到丝血才用。' },
   { k: '事件点', t: '每区有 2 个事件点（发光的 NPC 或石碑）：走近后点「探索」即可触发。NPC 对战奖励丰厚，石碑会给光尘记载与水晶。' },
   { k: '回廊', t: '通关 B-03 后开放「光渊回廊」：无尽层数、每周一刷新。每过一层回 20% HP 并拿金币，可继续或离开；本周最佳达到 5 / 10 / 15 层可在任务面板领周常奖励。' }
