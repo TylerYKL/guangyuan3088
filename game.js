@@ -150,6 +150,8 @@ function migrateSave(s) {
     if (!s.corridor || typeof s.corridor !== 'object') s.corridor = { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 };
     s.v = 2;
   }
+  if (typeof s.drinks !== 'number') s.drinks = 0;
+  if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
   return true;
 }
 
@@ -173,7 +175,7 @@ function newState() {
     audio: { sound: true, sfxVol: 0.6, musicVol: 0.22 },
     trainerLv: 1, xp: 0, xpToNext: 24,
     crystals: 0, coins: 0,
-    baits: 3, potions: 2,
+    baits: 3, potions: 2, drinks: 1,
     zoneIdx: 0, explored: 0,
     collection: [starter], activeUid: starter.uid,
     seen: {}, caught: {}, dex: [starter.species],
@@ -182,7 +184,8 @@ function newState() {
     events: {},
     storySeen: [], tutorialSeen: [], achievements: [], createdAt: Date.now(),
     daily: { date: '', done: false, wins: 0 },
-    corridor: { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 }
+    corridor: { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 },
+    autoBattle: false
   };
 }
 
@@ -236,7 +239,8 @@ function loadState() {
     s.corridor.runs = Math.max(0, s.corridor.runs | 0);
     s.v = SAVE_VERSION;
     s.zoneIdx = clamp(s.zoneIdx | 0, 0, ZONES.length - 1);
-    s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0);
+    s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0); s.drinks = Math.max(0, s.drinks | 0);
+    if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
     s.coins = Math.max(0, s.coins | 0); s.crystals = Math.max(0, s.crystals | 0);
     s.trainerLv = Math.max(1, s.trainerLv | 0); s.xp = Math.max(0, s.xp | 0);
     s.xpToNext = Math.max(4, s.xpToNext | 0); s.explored = Math.max(0, s.explored | 0);
@@ -1056,6 +1060,8 @@ function renderBagSheet() {
     + '<p class="muted" style="margin:6px 0 0">战斗中投掷，可提高捕获概率。敌人 HP 越低、被束缚时效果越好。</p></div>'
     + '<div class="card"><div class="row"><b>急救凝胶</b><span class="pill cyan">×' + state.potions + '</span></div>'
     + '<p class="muted" style="margin:6px 0 0">战斗中回复出战怪兽约 45% HP。</p></div>'
+    + '<div class="card"><div class="row"><b>充能饮料</b><span class="pill cyan">×' + (state.drinks || 0) + '</span></div>'
+    + '<p class="muted" style="margin:6px 0 0">战斗中回复 2 点能量，大招立刻又能放。</p></div>'
     + '<div class="card"><div class="row"><b>光之水晶</b><span class="pill light">×' + state.crystals + '</span></div>'
     + '<p class="muted" style="margin:6px 0 0">地图上靠近发光物件会自动拾取：✦ 光尘结晶 +2 水晶，◈ 补给箱 +2 诱饵（每个区域 5 处，拾取后消失）。</p></div>'
     + '<div class="card"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + ' · 水晶 ' + state.crystals + '</span></div>'
@@ -1063,6 +1069,10 @@ function renderBagSheet() {
     + '<div class="btn-row">'
     + '<button class="btn primary" id="buyBait" ' + (state.coins < 30 ? 'disabled' : '') + '>买诱饵 ×1 · 30金</button>'
     + '<button class="btn primary" id="buyGel" ' + (state.coins < 40 ? 'disabled' : '') + '>买凝胶 ×1 · 40金</button>'
+    + '<button class="btn primary" id="buyBait5" ' + (state.coins < 130 ? 'disabled' : '') + '>买诱饵 ×5 · 130金</button>'
+    + '<button class="btn primary" id="buyGel3" ' + (state.coins < 110 ? 'disabled' : '') + '>买凝胶 ×3 · 110金</button>'
+    + '<button class="btn primary" id="buyDrink" ' + (state.coins < 25 ? 'disabled' : '') + '>买充能饮料 ×1 · 25金</button>'
+    + '<button class="btn primary" id="buyManual" ' + (state.coins < 60 ? 'disabled' : '') + '>训练手册 · 60金</button>'
     + '<button class="btn" id="buyHeal" ' + (state.crystals < 10 ? 'disabled' : '') + '>全队回满 · 10水晶</button>'
     + '<button class="btn" id="openAch">成就 ' + (state.achievements || []).length + '/' + ACHIEVEMENTS.length + '</button>'
     + '</div></div>';
@@ -1070,6 +1080,18 @@ function renderBagSheet() {
   $('#openAch').onclick = renderAchievementsSheet;
   $('#buyBait').onclick = () => { if (state.coins < 30) return; state.coins -= 30; state.baits += 1; saveState(); renderHud(); sfx('buy'); toast('购买属性诱饵 ×1'); renderBagSheet(); };
   $('#buyGel').onclick = () => { if (state.coins < 40) return; state.coins -= 40; state.potions += 1; saveState(); renderHud(); sfx('buy'); toast('购买急救凝胶 ×1'); renderBagSheet(); };
+  $('#buyBait5').onclick = () => { if (state.coins < 130) return; state.coins -= 130; state.baits += 5; saveState(); renderHud(); sfx('buy'); toast('购买属性诱饵 ×5'); renderBagSheet(); };
+  $('#buyGel3').onclick = () => { if (state.coins < 110) return; state.coins -= 110; state.potions += 3; saveState(); renderHud(); sfx('buy'); toast('购买急救凝胶 ×3'); renderBagSheet(); };
+  $('#buyDrink').onclick = () => { if (state.coins < 25) return; state.coins -= 25; state.drinks = (state.drinks || 0) + 1; saveState(); renderHud(); sfx('buy'); toast('购买充能饮料 ×1'); renderBagSheet(); };
+  $('#buyManual').onclick = () => {
+    if (state.coins < 60) return;
+    const m = activeMon();
+    state.coins -= 60;
+    grantMonXp(m, 20, false);
+    saveState(); renderHud();
+    toast(monName(m) + ' 获得 20 经验');
+    renderBagSheet();
+  };
   $('#buyHeal').onclick = () => { if (state.crystals < 10) return; state.crystals -= 10; state.collection.forEach((m) => { m.hp = m.maxHp; }); saveState(); renderHud(); sfx('heal'); toast('全队已回满 HP'); renderBagSheet(); };
 }
 
@@ -1817,6 +1839,7 @@ function enterBattle(enemy, isBoss) {
     saveState();
     showTutorial('firstBattle', '战斗教学', '先点技能「捕光网 / 影网」束缚敌人，让它 2 回合无法行动；再用攻击压低它的 HP；血量越低越容易捕获。点「道具」投出属性诱饵即可尝试捕获——成功就能把它收进队伍。');
   }
+  maybeAuto(1100);
 }
 
 // 教学/提示卡：用弹窗层（战斗中也能盖在最上层），记录在 tutorialSeen
@@ -1928,12 +1951,21 @@ function renderMovePanel() {
       + '<span class="mpow">' + power + mp + stv + '</span><span class="mdesc">' + m.desc + '</span></button>';
   }).join('');
   $('#moveGrid').innerHTML = btns
-    + '<div class="btn-row"><button class="btn" id="openItems">道具</button><button class="btn" id="openSwap">换兽</button></div>';
+    + '<div class="btn-row"><button class="btn" id="openItems">道具</button><button class="btn" id="openSwap">换兽</button>'
+    + '<button class="btn' + (state.autoBattle ? ' primary' : '') + '" id="autoBtn">⏵ 自动战斗 ' + (state.autoBattle ? '开' : '关') + '</button></div>';
   document.querySelectorAll('#moveGrid .move-btn').forEach((btn) => {
     btn.onclick = () => playerAction('move', parseInt(btn.dataset.move, 10));
   });
   $('#openItems').onclick = openItemPanel;
   $('#openSwap').onclick = openSwapPanel;
+  $('#autoBtn').onclick = () => {
+    state.autoBattle = !state.autoBattle;
+    saveState();
+    sfx('click');
+    toast(state.autoBattle ? '自动战斗：开（随时可再点关闭）' : '自动战斗：关');
+    renderMovePanel();
+    if (state.autoBattle) maybeAuto(600);
+  };
 }
 
 function openItemPanel() {
@@ -1943,9 +1975,11 @@ function openItemPanel() {
   const canCatch = !e.isBoss && e.hp > 0;
   $('#itemGrid').innerHTML = 
     '<button class="item-btn" id="itemBait" ' + (state.baits <= 0 ? 'disabled' : '') + '>◈ 属性诱饵 <b>×' + state.baits + '</b></button>'
-    + '<button class="item-btn" id="itemGel" ' + (state.potions <= 0 ? 'disabled' : '') + '>✚ 急救凝胶 <b>×' + state.potions + '</b></button>';
+    + '<button class="item-btn" id="itemGel" ' + (state.potions <= 0 ? 'disabled' : '') + '>✚ 急救凝胶 <b>×' + state.potions + '</b></button>'
+    + '<button class="item-btn" id="itemDrink" ' + ((state.drinks || 0) <= 0 ? 'disabled' : '') + '>⚡ 充能饮料 <b>×' + (state.drinks || 0) + '</b></button>';
   $('#itemBait').onclick = () => playerAction('bait');
   $('#itemGel').onclick = () => playerAction('heal');
+  $('#itemDrink').onclick = () => playerAction('drink');
 }
 function openSwapPanel() {
   $('#movePanel').classList.add('hidden');
@@ -1973,6 +2007,53 @@ function closePanels() {
   $('#movePanel').classList.remove('hidden');
 }
 
+/* ---------------- 自动战斗 ----------------
+   开启后按简单评分自动出招：优先增益/减益（各一次）、其次束缚（仅野生怪）、
+   最后选期望伤害最高的攻击招。每回合结算完成后自动继续；弹窗打开时暂停等待。 */
+let autoTimer = null;
+function maybeAuto(delay) {
+  if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+  if (!state.autoBattle || !battleState.active) return;
+  autoTimer = setTimeout(() => { autoTimer = null; autoAct(); }, delay || 900);
+}
+function autoBlocked() {
+  const b = battleState;
+  if (b.busy) return true;
+  if (b.ally.hp <= 0) return true;
+  if (!$('#battle') || $('#battle').classList.contains('hidden')) return true;
+  if (!$('#modal').classList.contains('hidden')) return true; // 回廊选择 / 教学等弹窗
+  return false;
+}
+function autoPickMove() {
+  const b = battleState, a = b.ally, e = b.enemy;
+  const moves = monMoves(a);
+  let best = 0, bestScore = -1;
+  for (let i = 0; i < moves.length; i++) {
+    const bm = boostedMove(a, moves[i]);
+    if ((bm.cost || 0) > b.ep) continue;
+    let score = -1;
+    if (bm.type === 'psychic') {
+      if (b.bind <= 0 && !e.isBoss) score = 40 + (bm.capture || 15);
+    } else if (bm.type === 'utility') {
+      if (bm.buff && a.stages[bm.buff.stat] < 2) score = 55;
+      else if (bm.debuff && e.stages[bm.debuff.stat] > -2) score = 45;
+    } else {
+      const stab = bm.type === a.dim ? 1.25 : 1;
+      const eff = (bm.type === 'light' && e.dim === 'dark') || (bm.type === 'dark' && e.dim === 'light') ? 1.5
+        : (bm.type === 'light' || bm.type === 'dark') && bm.type === e.dim ? 0.75 : 1;
+      score = (bm.power || 0) * stab * eff * (bm.acc || 0.95);
+    }
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  return best;
+}
+async function autoAct() {
+  const b = battleState;
+  if (!state.autoBattle || !b.active) return;
+  if (autoBlocked()) { maybeAuto(900); return; }
+  playerAction('move', autoPickMove());
+}
+
 async function playerAction(kind, value) {
   const b = battleState;
   if (!b.active || b.busy) return;
@@ -1982,10 +2063,12 @@ async function playerAction(kind, value) {
     if (kind === 'move') await doPlayerMove(value);
     else if (kind === 'bait') await doBait();
     else if (kind === 'heal') await doHeal();
+    else if (kind === 'drink') await doDrink();
     else if (kind === 'swap') await doSwap(value);
   } catch (err) { console.error(err); }
   // 若战斗已结束（例如撤退/被捕获），不要写回已失效的战斗对象
   if (battleState === b && b.active) b.busy = false;
+  if (battleState === b && b.active) maybeAuto();
 }
 
 function fx(which, cls) {
@@ -2201,6 +2284,22 @@ function addTrainerXp(n) {
   }
 }
 
+// 怪兽获得经验并处理升级（可跨多级）；viaLog=true 时写入战斗日志，否则用 toast
+function grantMonXp(m, n, viaLog) {
+  m.xp += n;
+  while (m.xp >= expForLevel(m.level)) {
+    m.xp -= expForLevel(m.level);
+    m.level++;
+    const oldMax = m.maxHp;
+    m.maxHp = Math.round(m.maxHp * 1.12) + 4;
+    m.atk += 2; m.def += 1; m.spd += 1;
+    m.hp = Math.min(m.maxHp, m.hp + (m.maxHp - oldMax));
+    sfx('levelup');
+    const msg = monName(m) + ' 升到了 Lv.' + m.level + '！';
+    if (viaLog) setLog(msg); else toast(msg);
+  }
+}
+
 async function doHeal() {
   const b = battleState, a = b.ally;
   if (state.potions <= 0) { setLog('没有急救凝胶了。'); await sleep(500); return; }
@@ -2213,6 +2312,23 @@ async function doHeal() {
   sfx('heal');
   b3d('heal');
   setLog('使用了急救凝胶，回复 ' + add + ' HP。');
+  await sleep(650);
+  renderBattleAll();
+  await enemyTurn();
+  if (b.active) { b.ep = Math.min(99, b.ep + 1); b.round++; renderBattleAll(); }
+}
+
+async function doDrink() {
+  const b = battleState, a = b.ally;
+  if ((state.drinks || 0) <= 0) { setLog('没有充能饮料了。'); await sleep(500); return; }
+  if (b.ep >= 99) { setLog('能量已满，不需要饮料。'); await sleep(500); return; }
+  state.drinks--;
+  saveState(); renderHud();
+  b.ep = Math.min(99, b.ep + 2);
+  fx('ally', 'heal');
+  sfx('heal');
+  b3d('buff');
+  setLog('一饮而尽，能量 +2（当前 ' + b.ep + '）。');
   await sleep(650);
   renderBattleAll();
   await enemyTurn();
@@ -2248,16 +2364,7 @@ async function handleEnemyDefeated() {
   const coins = 6 + e.level * 2 + (e.isBoss ? 15 : 0);
   state.coins += coins; state.crystals += e.isBoss ? 5 : 0;
   addTrainerXp(gain);
-  a.xp += gain;
-  if (a.xp >= expForLevel(a.level)) {
-    a.xp -= expForLevel(a.level);
-    a.level++;
-    const oldMax = a.maxHp;
-    a.maxHp = Math.round(a.maxHp * 1.12) + 4; a.atk += 2; a.def += 1; a.spd += 1;
-    a.hp = Math.min(a.maxHp, a.hp + (a.maxHp - oldMax));
-    sfx('levelup');
-    setLog(monName(a) + ' 升到了 Lv.' + a.level + '！');
-  }
+  grantMonXp(a, gain, true);
   if (!state.caught[e.species] && e.isBoss) { /* 首领不直接捕获 */ }
   if (e.eventId && battleState.eventId) {
     // 事件战胜利：若对手还有后备怪兽则继续对战，否则结算事件并结束
