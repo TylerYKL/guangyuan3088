@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T16:56:59.808Z",
+  "generatedAt": "2027-01-01T04:05:39.855Z",
   "runsPerPolicy": 300,
   "policies": {
     "rookie": {
@@ -10,11 +10,11 @@
       "reachZone2Rate": 1.3,
       "reachZone3Rate": 0,
       "avgSteps": 250,
-      "avgBattles": 199.85,
+      "avgBattles": 199.68,
       "avgCaptures": 0,
       "avgBossWins": 0.01,
-      "avgLosses": 197.17,
-      "avgBossTries": 192.46,
+      "avgLosses": 196.99,
+      "avgBossTries": 192.3,
       "bossClearRate": [
         1.3,
         0,
@@ -25,60 +25,60 @@
         0,
         0
       ],
-      "avgTrainerLv": 2,
+      "avgTrainerLv": 2.02,
       "avgTeamSize": 1
     },
     "balanced": {
       "name": "普通：束缚+诱饵捕获，会用凝胶",
       "runs": 300,
-      "cleared": 279,
-      "clearRate": 93,
-      "reachZone2Rate": 97,
-      "reachZone3Rate": 93,
-      "avgSteps": 74.75,
-      "avgBattles": 59.92,
-      "avgCaptures": 14.78,
-      "avgBossWins": 2.83,
-      "avgLosses": 39.12,
-      "avgBossTries": 39.01,
+      "cleared": 280,
+      "clearRate": 93.3,
+      "reachZone2Rate": 95.3,
+      "reachZone3Rate": 93.3,
+      "avgSteps": 77.19,
+      "avgBattles": 61.62,
+      "avgCaptures": 14.86,
+      "avgBossWins": 2.82,
+      "avgLosses": 41.06,
+      "avgBossTries": 40.97,
       "bossClearRate": [
-        97,
-        93,
-        93
+        95.3,
+        93.3,
+        93.3
       ],
       "bossFirstTryRate": [
-        57.4,
-        80.3,
-        79.6
+        49.7,
+        81.1,
+        82.9
       ],
-      "avgTrainerLv": 6.28,
-      "avgTeamSize": 15.78
+      "avgTrainerLv": 6.23,
+      "avgTeamSize": 15.86
     },
     "expert": {
       "name": "老手：低血捕获 + 克制输出 + buff",
       "runs": 300,
-      "cleared": 278,
-      "clearRate": 92.7,
-      "reachZone2Rate": 93,
-      "reachZone3Rate": 92.7,
-      "avgSteps": 87.21,
-      "avgBattles": 69.86,
-      "avgCaptures": 15.2,
-      "avgBossWins": 2.78,
-      "avgLosses": 48.4,
-      "avgBossTries": 49.31,
+      "cleared": 279,
+      "clearRate": 93,
+      "reachZone2Rate": 94.3,
+      "reachZone3Rate": 93,
+      "avgSteps": 84.69,
+      "avgBattles": 67.82,
+      "avgCaptures": 14.98,
+      "avgBossWins": 2.8,
+      "avgLosses": 46.4,
+      "avgBossTries": 47.06,
       "bossClearRate": [
+        94.3,
         93,
-        92.7,
-        92.7
+        93
       ],
       "bossFirstTryRate": [
-        38.7,
-        83.8,
-        80.9
+        40.6,
+        87.1,
+        85.3
       ],
-      "avgTrainerLv": 6.28,
-      "avgTeamSize": 16.2
+      "avgTrainerLv": 6.34,
+      "avgTeamSize": 15.98
     }
   }
 }

@@ -137,7 +137,7 @@ const RANKS = ['见习训练师', '初级训练师', '精英训练师', '渊行�
 
 /* ---------------- 存档 ---------------- */
 const SAVE_KEY = 'guangyuan3088_v1';
-const SAVE_VERSION = 2;
+const SAVE_VERSION = 3;
 let state = null;
 
 // 存档版本迁移：老档（v1 / 无版本号）补齐新字段后升级到当前版本。
@@ -150,22 +150,50 @@ function migrateSave(s) {
     if (!s.corridor || typeof s.corridor !== 'object') s.corridor = { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 };
     s.v = 2;
   }
+  if (v < 3) {
+    (Array.isArray(s.collection) ? s.collection : []).forEach((m) => {
+      if (m && typeof m === 'object') {
+        if (typeof m.shiny !== 'boolean') m.shiny = false;
+        if (typeof m.trait !== 'string') m.trait = TRAITS[(Math.random() * TRAITS.length) | 0].id;
+      }
+    });
+    s.v = 3;
+  }
   if (typeof s.drinks !== 'number') s.drinks = 0;
   if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
   return true;
 }
 
+/* 个体天赋：每只非 BOSS 怪兽生成时随机 1 条词条；异色个体 3% 概率，属性 ×1.08 */
+const TRAITS = [
+  { id: 'atk',   name: '猛攻', desc: '造成的伤害 +8%。' },
+  { id: 'def',   name: '坚壳', desc: '受到的伤害 -8%。' },
+  { id: 'spd',   name: '疾风', desc: '速度提升 10%，更容易抢到先手。' },
+  { id: 'catch', name: '引灵', desc: '出战时捕获率 +5。' },
+  { id: 'ep',    name: '蓄能', desc: '战斗开始时额外获得 2 点能量。' },
+  { id: 'tough', name: '厚血', desc: '最大生命 +10%（生成时生效）。' },
+  { id: 'xp',    name: '好学', desc: '出战时获得的经验 +20%。' },
+  { id: 'coin',  name: '寻宝', desc: '出战时战斗获得的金币 +30%。' }
+];
+const TRAIT_MAP = {};
+TRAITS.forEach((t) => { TRAIT_MAP[t.id] = t; });
+
 function newInstance(speciesId, level, isBoss = false) {
   const sp = SPECIES_MAP[speciesId];
-  const hp = Math.floor(sp.base.hp + level * sp.base.hp * 0.42);
-  return {
+  const shiny = !isBoss && Math.random() < 0.03;
+  const m = {
     uid: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     species: speciesId, level, isBoss, xp: 0,
-    hp, maxHp: hp,
-    atk: Math.floor(sp.base.atk + level * sp.base.atk * 0.2),
-    def: Math.floor(sp.base.def + level * sp.base.def * 0.2),
-    spd: sp.base.spd + Math.floor(level * 0.3)
+    shiny,
+    trait: isBoss ? null : TRAITS[(Math.random() * TRAITS.length) | 0].id
   };
+  const shine = shiny ? 1.08 : 1;
+  const hp = Math.floor((sp.base.hp + level * sp.base.hp * 0.42) * (m.trait === 'tough' ? 1.1 : 1) * shine);
+  m.hp = hp; m.maxHp = hp;
+  m.atk = Math.floor((sp.base.atk + level * sp.base.atk * 0.2) * shine);
+  m.def = Math.floor((sp.base.def + level * sp.base.def * 0.2) * shine);
+  m.spd = Math.floor((sp.base.spd + Math.floor(level * 0.3)) * shine);
+  return m;
 }
 
 function newState() {
@@ -213,6 +241,8 @@ function loadState() {
       m.spd = Math.max(1, Math.floor(m.spd || sp.base.spd));
       if (typeof m.xp !== 'number') m.xp = 0;
       if (!m.uid) m.uid = 'u' + Math.random().toString(36).slice(2, 9);
+      if (typeof m.shiny !== 'boolean') m.shiny = false;
+      if (typeof m.trait !== 'string') m.trait = TRAITS[(Math.random() * TRAITS.length) | 0].id;
     });
     if (!Array.isArray(s.dex)) s.dex = [];
     s.dex = Array.from(new Set(s.dex.filter((id) => SPECIES_MAP[id])));
@@ -289,6 +319,7 @@ const ACHIEVEMENTS = [
   { id: 'dex-all', name: '光渊全录', desc: '在图鉴中收录全部 8 种怪兽。', reward: 60, check: () => (state.dex || []).length >= SPECIES.length },
   { id: 'rich', name: '小有积蓄', desc: '持有 200 金币。', reward: 20, check: () => state.coins >= 200 },
   { id: 'corridor-10', name: '回廊行者', desc: '在光渊回廊中到达第 10 层。', reward: 30, check: () => ((state.corridor && state.corridor.bestEver) || 0) >= 10 }
+  ,{ id: 'shiny', name: '星光猎手', desc: '捕获一只异色怪兽。', reward: 30, check: () => (state.collection || []).some((m) => m.shiny === true) }
 ];
 
 /* ---------------- 音效（WebAudio 程序化合成，零素材） ---------------- */
@@ -560,12 +591,14 @@ function monoImage(speciesId, facing = 'up', evolved = false) {
   return svgCache[key];
 }
 
-function drawMonsterOnCanvas(canvas, speciesId, facing = 'up', evolved = false) {
+function drawMonsterOnCanvas(canvas, speciesId, facing = 'up', evolved = false, shiny = false) {
   const ctx = canvas.getContext('2d');
   const img = monoImage(speciesId, facing, evolved);
   const paint = () => {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (shiny) ctx.filter = 'hue-rotate(150deg) saturate(1.4)';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.filter = 'none';
   };
   if (img.complete) paint(); else img.onload = paint;
 }
@@ -793,7 +826,7 @@ function renderPet() {
   if (!cvs || !state || typeof cvs.getContext !== 'function') return;
   const m = battleState.active ? battleState.ally : activeMon();
   if (!m) return;
-  drawMonsterOnCanvas(cvs, m.species, 'left', m.evo === true);
+  drawMonsterOnCanvas(cvs, m.species, 'left', m.evo === true, m.shiny === true);
   const holder = $('#petHolder');
   if (holder) holder.dataset.species = m.species;
   if (holder) holder.dataset.evo = m.evo === true ? '1' : '0';
@@ -1341,12 +1374,14 @@ function renderTeamSheet(edit = false) {
     const active = m.uid === state.activeUid;
     const ev = evoStatus(m);
     const evoTag = m.evo === true ? '<span class="pill light">✦ 进化</span>' : '';
+    const shinyTag = m.shiny === true ? '<span class="pill light">✨ 异色</span>' : '';
+    const traitTag = m.trait && TRAIT_MAP[m.trait] ? '<span class="pill cyan">天赋·' + TRAIT_MAP[m.trait].name + '</span>' : '';
     const evoBtn = ev ? (m.evo === true ? '' : '<button class="btn ' + (canEvolveNow(m) ? 'primary' : '') + ' team-evo" data-uid="' + m.uid + '" ' + (canEvolveNow(m) ? '' : 'disabled') + '>' + (canEvolveNow(m) ? '✦ 进化为 ' + EVOS[m.species].name + ' · ' + ev.cost + '水晶' : '进化需 Lv.' + ev.lv + ' · ' + ev.cost + '水晶') + '</button>') : '';
     return '<div class="collect-card' + (active ? ' active' : '') + '">'
       + (active ? '<span class="active-tag">出战</span>' : '')
       + '<canvas class="cdim" data-uid="' + m.uid + '" data-evo="' + (m.evo === true ? '1' : '0') + '" width="180" height="180"></canvas>'
       + '<div class="cname">' + monName(m) + '</div>'
-      + '<div class="clv">Lv.' + m.level + ' · <span class="pill ' + sp.dim + '">' + d.name + '</span> ' + evoTag + '</div>'
+      + '<div class="clv">Lv.' + m.level + ' · <span class="pill ' + sp.dim + '">' + d.name + '</span> ' + evoTag + shinyTag + traitTag + '</div>'
       + '<div class="hp-mini"><i style="width:' + Math.round(m.hp / m.maxHp * 100) + '%"></i></div>'
       + '<div class="clv">HP ' + m.hp + '/' + m.maxHp + '</div>'
       + (edit ? '' : '<div class="btn-row"><button class="btn ' + (active ? '' : 'primary') + ' team-active" data-uid="' + m.uid + '" ' + (active ? 'disabled' : '') + '>' + (active ? '当前出战' : '设为出战') + '</button>' + evoBtn + '</div>')
@@ -1360,7 +1395,7 @@ function renderTeamSheet(edit = false) {
   });
   document.querySelectorAll('#sheetBody .cdim').forEach((c) => {
     const m = state.collection.find((x) => x.uid === c.dataset.uid);
-    if (m) drawMonsterOnCanvas(c, m.species, 'up', m.evo === true);
+    if (m) drawMonsterOnCanvas(c, m.species, 'up', m.evo === true, m.shiny === true);
   });
   document.querySelectorAll('.team-evo').forEach((b) => {
     b.onclick = () => evolveMonster(b.dataset.uid);
@@ -1801,15 +1836,18 @@ function calcDamage(att, def, move) {
   const eff = (move.type === 'light' && def.dim === 'dark') || (move.type === 'dark' && def.dim === 'light') ? 1.5
     : (move.type === 'light' || move.type === 'dark') && move.type === def.dim ? 0.75 : 1;
   const base = (move.power * (att.atk * statStage(att, 'atk')) / Math.max(1, def.def * statStage(def, 'def')) / 50) * 2.2 * 10 / 2;
-  const dmg = Math.max(1, Math.round((base + 5) * (0.9 + Math.random() * 0.2) * stab * eff));
+  const tAtt = att.trait === 'atk' ? 1.08 : 1;
+  const tDef = def.trait === 'def' ? 0.92 : 1;
+  const dmg = Math.max(1, Math.round((base + 5) * (0.9 + Math.random() * 0.2) * stab * eff * tAtt * tDef));
   return { dmg, eff };
 }
+const effSpd = (m) => Math.round((m && m.spd ? m.spd : 0) * (m && m.trait === 'spd' ? 1.1 : 1));
 
 function enterBattle(enemy, isBoss) {
   const ally = activeMon();
   battleState = {
     active: true, enemy, ally, isBoss, round: 1, busy: false,
-    capture: 0, bind: 0, status: { enemy: null }, ep: 2 + Math.floor(state.zoneIdx / 2) + state.trainerLv,
+    capture: 0, bind: 0, status: { enemy: null }, ep: 2 + Math.floor(state.zoneIdx / 2) + state.trainerLv + (ally && ally.trait === 'ep' ? 2 : 0),
     enemyUsedUtility: false, swappedThisTurn: false, eventId: enemy.eventId || null
   };
   enemy.dim = SPECIES_MAP[enemy.species].dim;
@@ -1832,7 +1870,9 @@ function enterBattle(enemy, isBoss) {
     ? findEvent(battleState.eventId).ev.name + ' 的前锋 ' + enemy.name + ' 登场！'
     : isBoss
       ? '⚠ ' + enemy.name + ' 苏醒了！'
-      : '野生的 ' + SPECIES_MAP[enemy.species].name + ' 出现了！');
+      : '野生的 ' + SPECIES_MAP[enemy.species].name + ' 出现了！'
+        + (enemy.shiny ? ' <span style="color:#ffd76a">✨ 异色个体！</span>' : '')
+        + (enemy.trait && TRAIT_MAP[enemy.trait] ? '（天赋：' + TRAIT_MAP[enemy.trait].name + '）' : ''));
   // 首次进入战斗：自动弹出一次核心教学（束缚 → 压血 → 投饵）
   if (!isBoss && !state.tutorialSeen.includes('firstBattle')) {
     state.tutorialSeen.push('firstBattle');
@@ -1907,8 +1947,8 @@ function renderBattleAll() {
   $('#eStatus').innerHTML = est;
   const epEl = $('#aEnergy');
   if (epEl) epEl.textContent = '能量 ' + (b.ep|0) + ' · 可战 ' + state.collection.filter((m) => m.hp > 0).length + ' 只';
-  drawMonsterOnCanvas($('#enemySprite'), e.species, 'up');
-  drawMonsterOnCanvas($('#allySprite'), a.species, 'left', a.evo === true);
+  drawMonsterOnCanvas($('#enemySprite'), e.species, 'up', false, e.shiny === true);
+  drawMonsterOnCanvas($('#allySprite'), a.species, 'left', a.evo === true, a.shiny === true);
   renderMovePanel();
 }
 
@@ -1920,7 +1960,7 @@ function currentCatchChance() {
   const b = battleState;
   if (!b.active || b.enemy.isBoss || b.enemy.corridor) return 0;
   const sp = SPECIES_MAP[b.enemy.species];
-  return clamp(sp.catch * 100 * (1 + (1 - b.enemy.hp / b.enemy.maxHp) * 1.6) + b.capture + (state.trainerLv - 1) * 3 + (b.bind > 0 ? 10 : 0), 1, 95);
+  return clamp(sp.catch * 100 * (1 + (1 - b.enemy.hp / b.enemy.maxHp) * 1.6) + b.capture + (state.trainerLv - 1) * 3 + (b.bind > 0 ? 10 : 0) + (b.ally && b.ally.trait === 'catch' ? 5 : 0), 1, 95);
 }
 
 function statusTags(mon, ally) {
@@ -1989,7 +2029,9 @@ function openSwapPanel() {
     const active = m.uid === battleState.ally.uid;
     const fainted = m.hp <= 0;
     return '<button class="item-btn swap-btn" data-uid="' + m.uid + '" ' + (active || fainted ? 'disabled' : '') + '>'
-      + monName(m) + ' <b>Lv.' + m.level + '</b><span class="pill ' + sp.dim + '">' + DIMS[sp.dim].name + '</span><span class="muted">HP ' + m.hp + '/' + m.maxHp + '</span></button>';
+      + monName(m) + (m.shiny ? ' ✨' : '') + ' <b>Lv.' + m.level + '</b><span class="pill ' + sp.dim + '">' + DIMS[sp.dim].name + '</span>'
+      + (m.trait && TRAIT_MAP[m.trait] ? '<span class="pill cyan">' + TRAIT_MAP[m.trait].name + '</span>' : '')
+      + '<span class="muted">HP ' + m.hp + '/' + m.maxHp + '</span></button>';
   }).join('');
   document.querySelectorAll('.swap-btn').forEach((btn) => btn.onclick = () => playerAction('swap', btn.dataset.uid));
 }
@@ -2128,7 +2170,7 @@ async function doPlayerMove(idx) {
   const mv = boostedMove(a, monMoves(a)[idx]);
   if (mv.cost > b.ep) { setLog('能量不足，无法使用 ' + mv.name + '！'); await sleep(600); renderBattleAll(); return; }
   // 先手：速度更快的敌人（未被束缚时）先出手
-  if (b.bind <= 0 && e.spd > a.spd && a.hp > 0) {
+  if (b.bind <= 0 && effSpd(e) > effSpd(a) && a.hp > 0) {
     setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』速度更快，抢先出手！');
     await sleep(350);
     const uidBefore = b.ally.uid;
@@ -2256,7 +2298,8 @@ async function captureMonster(e, sp) {
   b3d('capture');
   await sleep(900);
   endBattle();
-  toast('已捕获 ' + sp.name + '！可在编队中设为出战');
+  if (inst.shiny) { state.coins += 30; }
+  toast('已捕获 ' + sp.name + '！可在编队中设为出战' + (inst.shiny ? ' ✨异色个体 +30 金！' : ''));
   renderHud();
 }
 
@@ -2360,8 +2403,8 @@ async function handleEnemyDefeated() {
   stageFx.burst();
   sfx('victory');
   await sleep(600);
-  const gain = 12 + e.level * 4 + (e.isBoss ? 20 : 0);
-  const coins = 6 + e.level * 2 + (e.isBoss ? 15 : 0);
+  const gain = Math.round((12 + e.level * 4 + (e.isBoss ? 20 : 0)) * (a.trait === 'xp' ? 1.2 : 1));
+  const coins = Math.round((6 + e.level * 2 + (e.isBoss ? 15 : 0)) * (a.trait === 'coin' ? 1.3 : 1));
   state.coins += coins; state.crystals += e.isBoss ? 5 : 0;
   addTrainerXp(gain);
   grantMonXp(a, gain, true);

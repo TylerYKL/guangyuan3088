@@ -98,6 +98,12 @@
 - 验收：`node --check game.js` 通过；`node tools/simulate.js 300` 与基线一致（balanced 93% / expert 92.7% / rookie 0%）；浏览器实测：商店 4 项购买金币与数量精确匹配（500→175，诱饵 +5、凝胶 +3、饮料 +1、经验 +20）；新档默认 drinks=1/autoBattle=false；自动战斗 16 秒内 round 1→9（束缚→攻击→再束缚的评分路径正确），关闭后立即停手；充能饮料 ep 3→6、数量 1→0、敌方回合照常；删除新字段的旧存档读入后 drinks=0/autoBattle=false 且其余进度保留；console error 0。
 - 注意：Service Worker 缓存名升到 `guangyuan3088-v9`。
 
+### 阶段 13 · 个体天赋 + 异色怪（已完成 ✅）
+- 内容：① 个体天赋：`TRAITS` 8 条词条（猛攻 伤害+8% / 坚壳 受伤-8% / 疾风 速度+10% 抢先手 / 引灵 捕获率+5 / 蓄能 开局能量+2 / 厚血 HP+10% 生成时 / 好学 经验+20% / 寻宝 金币+30%），非 BOSS 怪兽 `newInstance` 时随机 1 条（敌方也有，遭遇日志显示「（天赋：名）」）；生效点：`calcDamage`（tAtt/tDef）、`effSpd` + `doPlayerMove` 先手判定、`currentCatchChance`、`enterBattle` ep、`handleEnemyDefeated` gain/coins。② 异色怪：非 BOSS 生成 3% 概率 `shiny`，全属性 ×1.08，`drawMonsterOnCanvas` 第 5 参 hue-rotate(150deg) 变色，编队/换宠面板 ✨ 标记，野生遭遇日志金字提示，捕获 +30 金；新成就「星光猎手」（捕到异色，30 水晶）。③ 编队卡片新增「✨ 异色」「天赋·名」pill。④ 存档：`SAVE_VERSION` 2→3，`migrateSave` v<3 补 trait/shiny（老档每只随机分 1 条天赋），`loadState` 兜底补。
+- 依据：用户 m03344「怎么让游戏不会无聊」采纳建议①+②；用户 m03356「继续」。
+- 验收：`node --check game.js` 通过；`node tools/simulate.js 300` 与基线一致（balanced 93.3% / expert 93%，sim_core 不引用 trait/shiny）；浏览器实测：新档 starter 带 trait、强制 shiny 后编队 ✨+变色、野生遭遇日志显示天赋/异色、捕获异色 +30 金、星光猎手成就解锁、老档（v2）读入迁移 v3 每只获得天赋且进度无损；console error 0。
+- 注意：Service Worker 缓存名升到 `guangyuan3088-v10`。
+
 ---
 
 ## 二、建议
