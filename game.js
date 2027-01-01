@@ -99,6 +99,22 @@ const EVOS = {
   nyxos:   { name: '永夜龙皇', dim: 'dark',  atk: 37, def: 26, spd: 18, cost: 30, lv: 14, move: { name: '永夜葬送', type: 'dark', power: 74, acc: 0.86, cost: 2, desc: '以龙皇之名葬送光明。' } }
 };
 
+/* ---------------- 第三次进化（升阶） ----------------
+   进化形态达到指定等级后可再升阶一次：属性大幅提升、换名、专属技升级为升阶技。
+   属性增幅约为进化形态的 +50%，等级要求 = 进化等级 + 8，水晶消耗更高。 */
+const EVO2 = {
+  lumi:    { name: '曜辉星萤', atk: 8,  def: 6,  spd: 7,  cost: 14, lv: 14, move: { name: '星流万象', type: 'light', power: 84,  acc: 0.87, cost: 3, desc: '万千星辉汇成流光洪流。' } },
+  umbry:   { name: '渊影夜君', atk: 9,  def: 6,  spd: 6,  cost: 14, lv: 14, move: { name: '湮影无双', type: 'dark',  power: 84,  acc: 0.87, cost: 3, desc: '将整片夜色化作利刃落下。' } },
+  glint:   { name: '曦阳圣獒', atk: 11, def: 8,  spd: 9,  cost: 20, lv: 16, move: { name: '炽阳焚天', type: 'light', power: 92,  acc: 0.85, cost: 3, desc: '烈阳坠地，焚尽一切。' } },
+  shade:   { name: '蚀月蛾神', atk: 11, def: 7,  spd: 10, cost: 20, lv: 16, move: { name: '月蚀降临', type: 'dark',  power: 92,  acc: 0.85, cost: 3, desc: '蛾翼遮月，噬光无声。' } },
+  mirus:   { name: '万象天镜', atk: 12, def: 10, spd: 7,  cost: 26, lv: 18, move: { name: '镜界裁决', type: 'light', power: 100, acc: 0.85, cost: 3, desc: '万千镜面同时降下裁决之光。' } },
+  noctis:  { name: '夜渊主宰', atk: 13, def: 10, spd: 8,  cost: 26, lv: 18, move: { name: '渊夜湮灭', type: 'dark',  power: 100, acc: 0.85, cost: 3, desc: '夜之深渊吞没一切声响。' } },
+  solara:  { name: '永昼圣曜', atk: 16, def: 12, spd: 9,  cost: 38, lv: 20, move: { name: '白昼恒明', type: 'light', power: 110, acc: 0.85, cost: 3, desc: '日光永驻，黑暗永逝。' } },
+  voidmaw: { name: '噬虚吞渊', atk: 17, def: 12, spd: 8,  cost: 38, lv: 20, move: { name: '终焉噬界', type: 'dark',  power: 110, acc: 0.85, cost: 3, desc: '连虚无也一并吞噬。' } },
+  aureon:  { name: '曦光圣穹', atk: 18, def: 14, spd: 10, cost: 48, lv: 22, move: { name: '天启曙光', type: 'light', power: 118, acc: 0.85, cost: 3, desc: '神翼展开，曙光如审判降临。' } },
+  nyxos:   { name: '冥夜龙神', atk: 19, def: 13, spd: 9,  cost: 48, lv: 22, move: { name: '永夜神葬', type: 'dark',  power: 118, acc: 0.85, cost: 3, desc: '龙神一声长啸，葬尽长夜。' } }
+};
+
 /* ---------------- 区域事件点 ----------------
    每个区域 2 个事件点：NPC 训练师对战（给金币与医药补给）与石碑剧情（给光尘记载）。
    地图上是发光物件（见 diorama3d.js 的 EVENTS），靠近后按「探索」触发；每处只能完成一次。 */
@@ -411,6 +427,11 @@ const monSprite = (m) => (m && m.evoForm) || (m && m.species);
 const canEvolve = (m) => !!(m && m.evo !== true && EVOS[m.species]);
 const canEvolveNow = (m) => canEvolve(m) && m.level >= EVOS[m.species].lv && state.crystals >= EVOS[m.species].cost;
 const evoStatus = (m) => canEvolve(m) ? { lv: EVOS[m.species].lv, cost: EVOS[m.species].cost, okLv: m.level >= EVOS[m.species].lv, okCost: state.crystals >= EVOS[m.species].cost } : null;
+// 升阶（第三次进化）：进化形态（evoStage 1）达到等级 + 水晶后可再升一阶
+const evoStageOf = (m) => (m ? (m.evoStage || (m.evo === true ? 1 : 0)) : 0);
+const canAscend = (m) => !!(m && evoStageOf(m) === 1 && EVOS[m.species] && EVO2[m.species]);
+const canAscendNow = (m) => canAscend(m) && m.level >= EVO2[m.species].lv && state.crystals >= EVO2[m.species].cost;
+const ascStatus = (m) => canAscend(m) ? { name: EVO2[m.species].name, lv: EVO2[m.species].lv, cost: EVO2[m.species].cost, okLv: m.level >= EVO2[m.species].lv, okCost: state.crystals >= EVO2[m.species].cost } : null;
 
 // 每场战斗后检查成就（不弹窗打断战斗，只发 toast + 音效 + 写存档）
 function checkAchievements() {
@@ -623,6 +644,17 @@ function buildMonsterSVG(speciesId, opts = {}) {
       + '<path d="M 40 16 L 44 8 L 50 14 L 56 8 L 60 16 L 56 22 L 44 22 Z" fill="' + c1 + '" opacity="0.95"/>'
       + G(50, 54, 3, '#fff7d6');
     art = base + halo;
+    // 升阶形态：外层金环 + 四方星钻 + 内圈光纹，与进化形态明显区分
+    if (opts.ascend) {
+      const gems = [45, 135, 225, 315].map((deg) => {
+        const a = deg * Math.PI / 180, x = 50 + 49 * Math.cos(a), y = 54 + 49 * Math.sin(a);
+        return '<g transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') rotate(' + deg + ')"><rect x="-3.2" y="-3.2" width="6.4" height="6.4" fill="#fff7d6" stroke="' + c1 + '" stroke-width="1" opacity="0.95" transform="rotate(45)"/></g>';
+      }).join('');
+      art += '<circle cx="50" cy="54" r="49" fill="none" stroke="#fff7d6" stroke-width="1.4" opacity="0.85"/>'
+        + '<circle cx="50" cy="54" r="43" fill="none" stroke="' + c2 + '" stroke-width="1" opacity="0.4" stroke-dasharray="2 5"/>'
+        + gems
+        + '<circle cx="50" cy="54" r="49.5" fill="' + c1 + '" opacity="0.08"/>';
+    }
   } else if (speciesId === 'lumi') {
     art = P('M 50 24 C 68 24 82 38 82 56 C 82 68 76 74 68 78 C 66 88 58 94 50 94 C 42 94 34 88 32 78 C 24 74 18 68 18 56 C 18 38 32 24 50 24 Z', c2)
       + P('M 40 26 C 34 18 28 16 22 16 C 26 22 30 28 34 34 Z', c1)
@@ -734,11 +766,13 @@ function G(cx, cy, r, fill, opacity = 1, extra = '') { return '<circle cx="' + c
 function C(cx, cy, r, fill, extra = '') { return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + fill + '"' + extra + '/>'; }
 
 const svgCache = {};
+// evolved 参数语义：0 = 原始形态，1 = 进化形态，2 = 升阶形态（进化 + 升阶光饰）
 function monoImage(speciesId, facing = 'up', evolved = false) {
-  const key = speciesId + ':' + facing + (evolved ? ':e' : '');
+  const stage = evolved === true ? 1 : (evolved === 2 ? 2 : 0);
+  const key = speciesId + ':' + facing + (stage ? ':e' + stage : '');
   if (!svgCache[key]) {
     const img = new Image();
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(buildMonsterSVG(speciesId, { facing, evolved }));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(buildMonsterSVG(speciesId, { facing, evolved: stage >= 1, ascend: stage >= 2 }));
     svgCache[key] = img;
   }
   return svgCache[key];
@@ -979,10 +1013,10 @@ function renderPet() {
   if (!cvs || !state || typeof cvs.getContext !== 'function') return;
   const m = battleState.active ? battleState.ally : activeMon();
   if (!m) return;
-  drawMonsterOnCanvas(cvs, m.species, 'left', m.evo === true, m.shiny === true);
+  drawMonsterOnCanvas(cvs, m.species, 'left', evoStageOf(m), m.shiny === true);
   const holder = $('#petHolder');
   if (holder) holder.dataset.species = m.species;
-  if (holder) holder.dataset.evo = m.evo === true ? '1' : '0';
+  if (holder) holder.dataset.evo = String(evoStageOf(m));
 }
 
 /* 场景特效循环：氛围粒子 / 脉冲 / 光束 */
@@ -1258,6 +1292,8 @@ function renderBagSheet() {
     + '<p class="muted" style="margin:6px 0 0">战斗中回复出战怪兽约 45% HP。</p></div>'
     + '<div class="card"><div class="row"><b>充能饮料</b><span class="pill cyan">×' + (state.drinks || 0) + '</span></div>'
     + '<p class="muted" style="margin:6px 0 0">战斗中回复 2 点能量，大招立刻又能放。</p></div>'
+    + '<div class="card"><div class="row"><b>经验书</b><span class="pill cyan">商店有售</span></div>'
+    + '<p class="muted" style="margin:6px 0 0">使用后立刻给出战怪兽 +80 经验（150 金一本，420 金三本），所需经验见出战面板经验条。</p></div>'
     + '<div class="card"><div class="row"><b>光之水晶</b><span class="pill light">×' + state.crystals + '</span></div>'
     + '<p class="muted" style="margin:6px 0 0">地图上靠近发光物件会自动拾取：✦ 光尘结晶 +2 水晶，◈ 补给箱 +2 诱饵（每个区域 5 处，拾取后消失）。</p></div>'
     + '<div class="card"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + ' · 水晶 ' + state.crystals + '</span></div>'
@@ -1269,6 +1305,8 @@ function renderBagSheet() {
     + '<button class="btn primary" id="buyGel3" ' + (state.coins < 110 ? 'disabled' : '') + '>买凝胶 ×3 · 110金</button>'
     + '<button class="btn primary" id="buyDrink" ' + (state.coins < 25 ? 'disabled' : '') + '>买充能饮料 ×1 · 25金</button>'
     + '<button class="btn primary" id="buyManual" ' + (state.coins < 60 ? 'disabled' : '') + '>训练手册 · 60金</button>'
+    + '<button class="btn primary" id="buyBook" ' + (state.coins < 150 ? 'disabled' : '') + '>经验书 · 150金</button>'
+    + '<button class="btn primary" id="buyBook3" ' + (state.coins < 420 ? 'disabled' : '') + '>经验书 ×3 · 420金</button>'
     + '<button class="btn" id="buyHeal" ' + (state.crystals < 10 ? 'disabled' : '') + '>全队回满 · 10水晶</button>'
     + '<button class="btn" id="openAch">成就 ' + (state.achievements || []).length + '/' + ACHIEVEMENTS.length + '</button>'
     + '</div></div>';
@@ -1288,6 +1326,17 @@ function renderBagSheet() {
     toast(monName(m) + ' 获得 20 经验');
     renderBagSheet();
   };
+  const useBook = (n, price) => {
+    if (state.coins < price) return;
+    const m = activeMon();
+    state.coins -= price;
+    grantMonXp(m, 80 * n, false);
+    saveState(); renderHud();
+    toast(monName(m) + ' 获得 ' + (80 * n) + ' 经验');
+    renderBagSheet();
+  };
+  $('#buyBook').onclick = () => useBook(1, 150);
+  $('#buyBook3').onclick = () => useBook(3, 420);
   $('#buyHeal').onclick = () => { if (state.crystals < 10) return; state.crystals -= 10; state.collection.forEach((m) => { m.hp = m.maxHp; }); saveState(); renderHud(); sfx('heal'); toast('全队已回满 HP'); renderBagSheet(); };
 }
 
@@ -1530,8 +1579,18 @@ function corridorCardHtml() {
     + '<button class="btn" id="corridorClaim" ' + (claimable ? '' : 'disabled') + '>' + (claimable ? '领取周常奖励' : '周常奖励') + '</button></div></div>';
 }
 
+// 装备界面的目标怪兽（null = 跟随出战兽）。所有穿戴/卸下操作都作用于它。
+let gearTargetUid = null;
+function gearTargetMon() {
+  return state.collection.find((x) => x.uid === gearTargetUid) || activeMon();
+}
+
 function renderGearSheet() {
-  const m = activeMon();
+  const m = gearTargetMon();
+  const chipHtml = '<div class="card"><div class="row"><b>装备对象</b><span class="pill cyan">先选谁穿</span></div>'
+    + '<div class="btn-row" style="margin-top:6px;flex-wrap:wrap;gap:6px">'
+    + state.collection.map((x) => '<button class="btn gear-chip' + (x.uid === m.uid ? ' primary' : '') + '" data-uid="' + x.uid + '">' + monName(x) + ' <i style="font-style:normal;opacity:.7">Lv.' + x.level + '</i></button>').join('')
+    + '</div></div>';
   const slotHtml = GEAR_SLOTS.map((s) => {
     const it = m.equip && m.equip[s.id];
     const rar = it ? GEAR_RARITY_MAP[it.rarity] : null;
@@ -1549,12 +1608,16 @@ function renderGearSheet() {
       }).join('')
     : '<p class="muted" style="margin:6px 0 0">装备库是空的。击败野生怪兽约 12% 掉落，首领必掉（稀有度更高），回廊怪 8%。</p>';
   openSheet('装备库',
-    '<div class="card"><div class="row"><b>出战 · ' + monName(m) + ' Lv.' + m.level + '</b>'
+    chipHtml
+    + '<div class="card"><div class="row"><b>当前对象 · ' + monName(m) + ' Lv.' + m.level + '</b>'
     + '<span class="pill light">攻 +' + eqBonus(m, 'weapon') + ' · 防 +' + eqBonus(m, 'armor') + ' · 速 +' + eqBonus(m, 'boots') + '</span></div>'
-    + '<p class="muted" style="margin:6px 2px 0">装备加成直接计入战斗的攻击/防御/速度计算（先手判定也吃速度加成），不改变面板 HP。</p></div>'
+    + '<p class="muted" style="margin:6px 2px 0">装备加成直接计入战斗的攻击/防御/速度计算（先手判定也吃速度加成），不改变面板 HP。点上方头像切换装备对象。</p></div>'
     + slotHtml
     + '<div class="card"><div class="row"><b>装备库</b><span class="pill cyan">' + (state.gear || []).length + ' / ' + GEAR_CAP + '</span></div></div>'
     + invHtml);
+  document.querySelectorAll('.gear-chip').forEach((b) => {
+    b.onclick = () => { gearTargetUid = b.dataset.uid; sfx('click'); renderGearSheet(); };
+  });
   document.querySelectorAll('.gear-eq').forEach((b) => {
     b.onclick = () => {
       const it = state.gear.find((x) => x.id === b.dataset.id);
@@ -1596,13 +1659,20 @@ function renderTeamSheet(edit = false) {
     const d = DIMS[sp.dim];
     const active = m.uid === state.activeUid;
     const ev = evoStatus(m);
-    const evoTag = m.evo === true ? '<span class="pill light">✦ 进化</span>' : '';
+    const stage = evoStageOf(m);
+    const asc = ascStatus(m);
+    const evoTag = stage === 2 ? '<span class="pill light">✦✦ 升阶</span>' : (stage === 1 ? '<span class="pill light">✦ 进化</span>' : '');
     const shinyTag = m.shiny === true ? '<span class="pill light">✨ 异色</span>' : '';
     const traitTag = m.trait && TRAIT_MAP[m.trait] ? '<span class="pill cyan">天赋·' + TRAIT_MAP[m.trait].name + '</span>' : '';
-    const evoBtn = ev ? (m.evo === true ? '' : '<button class="btn ' + (canEvolveNow(m) ? 'primary' : '') + ' team-evo" data-uid="' + m.uid + '" ' + (canEvolveNow(m) ? '' : 'disabled') + '>' + (canEvolveNow(m) ? '✦ 进化为 ' + EVOS[m.species].name + ' · ' + ev.cost + '水晶' : '进化需 Lv.' + ev.lv + ' · ' + ev.cost + '水晶') + '</button>') : '';
+    let evoBtn = '';
+    if (stage === 0 && ev) {
+      evoBtn = '<button class="btn ' + (canEvolveNow(m) ? 'primary' : '') + ' team-evo" data-uid="' + m.uid + '" ' + (canEvolveNow(m) ? '' : 'disabled') + '>' + (canEvolveNow(m) ? '✦ 进化为 ' + EVOS[m.species].name + ' · ' + ev.cost + '水晶' : '进化需 Lv.' + ev.lv + ' · ' + ev.cost + '水晶') + '</button>';
+    } else if (asc) {
+      evoBtn = '<button class="btn ' + (canAscendNow(m) ? 'primary' : '') + ' team-evo" data-uid="' + m.uid + '" ' + (canAscendNow(m) ? '' : 'disabled') + '>' + (canAscendNow(m) ? '✦✦ 升阶为 ' + asc.name + ' · ' + asc.cost + '水晶' : '升阶需 Lv.' + asc.lv + ' · ' + asc.cost + '水晶') + '</button>';
+    }
     return '<div class="collect-card' + (active ? ' active' : '') + '">'
       + (active ? '<span class="active-tag">出战</span>' : '')
-      + '<canvas class="cdim" data-uid="' + m.uid + '" data-evo="' + (m.evo === true ? '1' : '0') + '" width="180" height="180"></canvas>'
+      + '<canvas class="cdim" data-uid="' + m.uid + '" data-evo="' + stage + '" width="180" height="180"></canvas>'
       + '<div class="cname">' + monName(m) + '</div>'
       + '<div class="clv">Lv.' + m.level + ' · <span class="pill ' + sp.dim + '">' + d.name + '</span> ' + evoTag + shinyTag + traitTag + '</div>'
       + '<div class="hp-mini"><i style="width:' + Math.round(m.hp / m.maxHp * 100) + '%"></i></div>'
@@ -1611,14 +1681,14 @@ function renderTeamSheet(edit = false) {
       + skillBoxHtml(m)
       + '</div>';
   }).join('') + '</div>';
-  openSheet('编队', html + '<p class="muted" style="margin:10px 2px 0;line-height:1.6">进化会改变外形、提升属性并解锁一个专属技能。需要达到指定等级并消耗光之水晶（击败首领、首次收录图鉴、拾取结晶获得）。</p>'
+  openSheet('编队', html + '<p class="muted" style="margin:10px 2px 0;line-height:1.6">进化会改变外形、提升属性并解锁一个专属技能。需要达到指定等级并消耗光之水晶（击败首领、首次收录图鉴、拾取结晶获得）。进化形态达到 14 级以上可「✦✦ 升阶」：属性再涨约五成、专属技升级为升阶技。</p>'
     + '<p class="muted" style="margin:6px 2px 0;line-height:1.6">技能强化：用金币把任意技能升到 Lv.3（每级威力 +20%，命中 +3%）。点卡片下方「技能强化」展开。</p>');
   document.querySelectorAll('.team-active').forEach((b) => {
     b.onclick = () => { state.activeUid = b.dataset.uid; saveState(); renderHud(); renderTeamSheet(); toast(SPECIES_MAP[activeMon().species].name + ' 已出战'); };
   });
   document.querySelectorAll('#sheetBody .cdim').forEach((c) => {
     const m = state.collection.find((x) => x.uid === c.dataset.uid);
-    if (m) drawMonsterOnCanvas(c, m.species, 'up', m.evo === true, m.shiny === true);
+    if (m) drawMonsterOnCanvas(c, m.species, 'up', evoStageOf(m), m.shiny === true);
   });
   document.querySelectorAll('.team-evo').forEach((b) => {
     b.onclick = () => evolveMonster(b.dataset.uid);
@@ -1646,29 +1716,46 @@ function skillBoxHtml(m) {
   return '<details class="skill-box"><summary>技能强化（金币）</summary>' + rows + '</details>';
 }
 
-// 执行进化：消耗水晶、提升属性、换名换外形、追加专属技能
+// 执行进化 / 升阶：消耗水晶、提升属性、换名换外形、追加（升级）专属技能
+// evoStage：0 原始 → 1 进化（EVOS）→ 2 升阶（EVO2）
 function evolveMonster(uid) {
   const m = state.collection.find((x) => x.uid === uid);
   if (!m) return false;
-  if (!canEvolve(m)) { toast(monName(m) + ' 已是最终形态'); return false; }
-  const ev = EVOS[m.species];
-  if (m.level < ev.lv) { toast('需要等级 Lv.' + ev.lv + ' 才能进化（当前 Lv.' + m.level + '）'); return false; }
+  const stage = evoStageOf(m);
+  if (stage >= 2) { toast(monName(m) + ' 已是最终形态'); return false; }
+  const asc = stage === 1;
+  const ev = asc ? EVO2[m.species] : EVOS[m.species];
+  if (!ev) { toast(monName(m) + ' 无法继续进化'); return false; }
+  if (m.level < ev.lv) { toast('需要等级 Lv.' + ev.lv + ' 才能' + (asc ? '升阶' : '进化') + '（当前 Lv.' + m.level + '）'); return false; }
   if (state.crystals < ev.cost) { toast('光之水晶不足（需要 ' + ev.cost + '，当前 ' + state.crystals + '）'); return false; }
   state.crystals -= ev.cost;
-  m.evo = true; m.evoName = ev.name; m.evoForm = m.species;
+  m.evo = true;
+  m.evoStage = asc ? 2 : 1;
+  m.evoName = ev.name; m.evoForm = m.species;
   m.atk += ev.atk; m.def += ev.def; m.spd += ev.spd;
-  m.maxHp = Math.round(m.maxHp * 1.28) + 10; m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.28) + 10);
-  // 专属技能替换第 4 个技能位（没有第 4 个则替换最后一个「网」以外的格子，保留捕获技）
+  if (asc) {
+    m.maxHp = Math.round(m.maxHp * 1.22) + 15; m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.22) + 15);
+  } else {
+    m.maxHp = Math.round(m.maxHp * 1.28) + 10; m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.28) + 10);
+  }
+  // 专属技能：首次进化把专属技插到捕获技前；升阶把旧专属技原地替换为升阶技
   const sp = SPECIES_MAP[m.species];
-  const moves = sp.moves.map((x) => Object.assign({}, x));
-  const capIdx = moves.findIndex((x) => x.type === 'psychic');
-  if (capIdx >= 0) moves.splice(capIdx, 0, Object.assign({}, ev.move));
-  else moves.push(Object.assign({}, ev.move));
+  const moves = (asc ? monMoves(m) : sp.moves).map((x) => Object.assign({}, x));
+  if (asc) {
+    const oldSig = EVOS[m.species].move.name;
+    const idx = moves.findIndex((x) => x.name === oldSig);
+    if (idx >= 0) moves[idx] = Object.assign({}, ev.move);
+    else moves.push(Object.assign({}, ev.move));
+  } else {
+    const capIdx = moves.findIndex((x) => x.type === 'psychic');
+    if (capIdx >= 0) moves.splice(capIdx, 0, Object.assign({}, ev.move));
+    else moves.push(Object.assign({}, ev.move));
+  }
   m.evoMoves = moves;
   sfx('levelup');
   checkAchievements();
   saveState(); renderHud(); renderTeamSheet();
-  toast('✦ ' + ev.name + ' 进化成功！', 2200);
+  toast((asc ? '✦✦ ' : '✦ ') + ev.name + (asc ? ' 升阶成功！' : ' 进化成功！'), 2200);
   return true;
 }
 
@@ -2176,7 +2263,7 @@ function renderBattleAll() {
   const epEl = $('#aEnergy');
   if (epEl) epEl.textContent = '能量 ' + (b.ep|0) + ' · 可战 ' + state.collection.filter((m) => m.hp > 0).length + ' 只';
   drawMonsterOnCanvas($('#enemySprite'), e.species, 'up', false, e.shiny === true);
-  drawMonsterOnCanvas($('#allySprite'), a.species, 'left', a.evo === true, a.shiny === true);
+  drawMonsterOnCanvas($('#allySprite'), a.species, 'left', evoStageOf(a), a.shiny === true);
   renderMovePanel();
 }
 
@@ -2269,6 +2356,17 @@ function setLog(msg) {
   logs.push(msg);
   if (logs.length > 2) logs = logs.slice(-2);
   $('#btlLog').innerHTML = logs.map((l, i) => '<span style="opacity:' + (0.55 + i * 0.45) + '">' + l + '</span>').join(' ');
+}
+
+/* 战斗浮字：在敌我半场上方弹出伤害 / 回复数字（DOM 战斗与 3D 战斗通用） */
+function floatDmg(side, text, kind) {
+  const host = document.querySelector('#battle .side.' + side);
+  if (!host) return;
+  const el = document.createElement('div');
+  el.className = 'dmg-float' + (kind ? ' ' + kind : '');
+  el.textContent = text;
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 950);
 }
 
 function closePanels() {
@@ -2385,8 +2483,9 @@ async function enemyTurn() {
   trainerReaction('hurt');
   sfx('hurt');
   setLog('对 ' + monName(a) + ' 造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
+  floatDmg('ally-side', '-' + dmg, eff > 1 ? 'eff' : eff < 1 ? 'weak' : '');
   if (mv.debuff) a.stages[mv.debuff.stat] = clamp(a.stages[mv.debuff.stat] - mv.debuff.steps, -3, 3);
-  if (mv.drain) { e.hp = Math.min(e.maxHp, e.hp + Math.round(dmg * mv.drain)); }
+  if (mv.drain) { const dhp = Math.round(dmg * mv.drain); e.hp = Math.min(e.maxHp, e.hp + dhp); floatDmg('enemy-side', '+' + dhp, 'heal'); }
   await sleep(600);
   renderBattleAll();
   if (a.hp <= 0) await handleAllyFaint();
@@ -2454,7 +2553,8 @@ async function doPlayerMove(idx) {
       sfx('hit');
       b3d('enemyHit', { eff, dmg, type: mv.type, drain: !!mv.drain });
       setLog('造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
-      if (mv.drain) { a.hp = Math.min(a.maxHp, a.hp + Math.round(dmg * mv.drain)); b3d('heal'); }
+      floatDmg('enemy-side', '-' + dmg, eff > 1 ? 'eff' : eff < 1 ? 'weak' : '');
+      if (mv.drain) { a.hp = Math.min(a.maxHp, a.hp + Math.round(dmg * mv.drain)); b3d('heal'); floatDmg('ally-side', '+' + Math.round(dmg * mv.drain), 'heal'); }
     }
   }
   await sleep(620);
@@ -2583,6 +2683,7 @@ async function doHeal() {
   sfx('heal');
   b3d('heal');
   setLog('使用了急救凝胶，回复 ' + add + ' HP。');
+  floatDmg('ally-side', '+' + add, 'heal');
   await sleep(650);
   renderBattleAll();
   await enemyTurn();

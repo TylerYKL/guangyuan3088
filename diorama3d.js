@@ -687,6 +687,7 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
   const glow = new THREE.PointLight(light ? 0xffc670 : 0x8f6fff, 1.3, 4.5, 2);
   glow.position.set(0, 0.25 - bodyY, 0.3);
   rig.bones.body.add(glow);
+  if (opts.ascend === true) glow.intensity = 2.0;
 
   // —— 进化形态：星冠光环（绑定 crown 骨骼，可缓慢旋转）——
   if (evolved) {
@@ -699,6 +700,16 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
     }
     for (let i = 0; i < 3; i++) {
       rig.addLocal(new THREE.ConeGeometry(R * 0.1, R * 0.24, 4), haloMat, 'crown', (i - 1) * R * 0.26, -R * 0.11, R * 0.12);
+    }
+  }
+
+  // —— 升阶形态：在进化星冠之外再加一层金环 + 四方星钻 ——
+  if (evolved && opts.ascend === true) {
+    const ascMat = glowMat(p.light, 2.6, { transparent: true, opacity: 0.95 });
+    rig.addLocal(new THREE.TorusGeometry(R * 1.02, 0.02, 8, 36), ascMat, 'crown', 0, 0, 0, { rx: Math.PI / 2.4 });
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 * Math.PI * 2 + Math.PI / 4;
+      rig.addLocal(new THREE.OctahedronGeometry(R * 0.09), ascMat, 'crown', Math.cos(a) * R * 1.02, 0, Math.sin(a) * R * 1.02);
     }
   }
 
@@ -1571,13 +1582,15 @@ function createDiorama() {
   let pet = null;
   let petSpecies = '';
   let petEvolved = false;
-  function createPet(speciesId, evolved) {
+  let petAscended = false;
+  function createPet(speciesId, evolved, ascend) {
     if (pet) { world.remove(pet); disposeObject(pet); }
-    pet = buildMonster(speciesId || 'lumi', { evolved: !!evolved });
+    pet = buildMonster(speciesId || 'lumi', { evolved: !!evolved, ascend: !!ascend });
     pet.scale.setScalar(1.0);
     world.add(pet);
     petSpecies = speciesId || 'lumi';
     petEvolved = !!evolved;
+    petAscended = !!ascend;
   }
   // 销毁旧模型：释放几何体，并把属于它的材质一起释放（材质有缓存复用，按 dispose 安全处理）
   function disposeObject(obj) {
@@ -1600,8 +1613,10 @@ function createDiorama() {
     const act = st.collection.find((m) => m.uid === st.activeUid) || st.collection[0];
     if (!act) return;
     const sp = act.species || 'lumi';
-    const evo = !!act.evo;
-    const sig = (act.uid || '') + '|' + sp + '|' + (evo ? 1 : 0);
+    const stage = act.evoStage || (act.evo ? 1 : 0);
+    const evo = stage > 0;
+    const asc = stage >= 2;
+    const sig = (act.uid || '') + '|' + sp + '|' + stage;
     if (sig !== petSig) {
       petSig = sig; petForced = null; // 出战兽或进化状态变了：解除强制并自动跟随
       if (battle3d.active) {
@@ -1612,8 +1627,8 @@ function createDiorama() {
       }
     }
     if (petForced) return;
-    if (sp !== petSpecies || evo !== petEvolved) {
-      createPet(sp, evo);
+    if (sp !== petSpecies || evo !== petEvolved || asc !== petAscended) {
+      createPet(sp, evo, asc);
       if (battle3d.active) {
         // 战斗中新上场的怪兽立即站到出战位（否则会闪一帧在原点）
         pet.position.set(battle3d.allyPos.x, 0.42, battle3d.allyPos.z);
