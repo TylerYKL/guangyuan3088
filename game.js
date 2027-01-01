@@ -69,6 +69,18 @@ const SPECIES = [
     moves: [ { name: '虚噬', type: 'dark', power: 38, acc: 0.95, cost: 0, desc: '撕开现实咬向敌手。' },
              { name: '终末暗潮', type: 'dark', power: 64, acc: 0.85, cost: 2, desc: '掀起扑灭光明的暗潮。' },
              { name: '影网', type: 'psychic', power: 0, acc: 0.92, cost: 0, desc: '用影网束缚敌人 2 回合，捕获率 +15。', bind: 2, capture: 15 } ] }
+  ,{ id: 'aureon', name: '曦辉天翼', dim: 'light', rarity: 5, base: { hp: 96, atk: 28, def: 22, spd: 17 }, catch: 0.06,
+    desc: '终局区「晨昏残响」里的光之巨鸟，羽翼展开时如同破晓。',
+    moves: [ { name: '曦光刃', type: 'light', power: 40, acc: 0.95, cost: 0, desc: '羽翼凝出光刃划向敌人。' },
+             { name: '破晓宣言', type: 'utility', power: 0, acc: 1, cost: 1, desc: '提升自身攻击 2 级。', buff: { stat: 'atk', steps: 2 } },
+             { name: '晨昏一线', type: 'light', power: 68, acc: 0.85, cost: 2, desc: '沿晨昏线劈下贯穿之光。' },
+             { name: '捕光网', type: 'psychic', power: 0, acc: 0.92, cost: 0, desc: '用光网束缚敌人 2 回合，捕获率 +15。', bind: 2, capture: 15 } ] },
+  { id: 'nyxos', name: '永夜渊龙', dim: 'dark', rarity: 5, base: { hp: 100, atk: 30, def: 21, spd: 15 }, catch: 0.06,
+    desc: '盘踞在晨昏残响最深处的暗龙，据说它的鳞片封存着旧夜。',
+    moves: [ { name: '渊龙牙', type: 'dark', power: 42, acc: 0.95, cost: 0, desc: '暗鳞利牙撕裂敌手。' },
+             { name: '永夜低语', type: 'utility', power: 0, acc: 1, cost: 1, desc: '降低敌方攻击 1 级。', debuff: { stat: 'atk', steps: 1 } },
+             { name: '终夜龙息', type: 'dark', power: 70, acc: 0.85, cost: 2, desc: '喷吐吞光的永夜龙息。', drain: 0.2 },
+             { name: '影网', type: 'psychic', power: 0, acc: 0.92, cost: 0, desc: '用影网束缚敌人 2 回合，捕获率 +15。', bind: 2, capture: 15 } ] }
 ];
 const SPECIES_MAP = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
 
@@ -82,7 +94,9 @@ const EVOS = {
   mirus:   { name: '镜渊圣灵', dim: 'light', atk: 24, def: 20, spd: 14, cost: 16, lv: 10, move: { name: '万象镜光', type: 'light', power: 60, acc: 0.86, cost: 2, desc: '万面镜光同时聚焦。' } },
   noctis:  { name: '渊夜魔',   dim: 'dark',  atk: 26, def: 19, spd: 15, cost: 16, lv: 10, move: { name: '夜蚀咆哮', type: 'dark', power: 60, acc: 0.86, cost: 2, desc: '令夜与暗化作咆哮。' } },
   solara:  { name: '辉耀神使', dim: 'light', atk: 31, def: 24, spd: 18, cost: 24, lv: 12, move: { name: '永昼',     type: 'light', power: 68, acc: 0.86, cost: 2, desc: '唤来永不坠落的日光。' } },
-  voidmaw: { name: '虚渊终焉', dim: 'dark',  atk: 33, def: 23, spd: 16, cost: 24, lv: 12, move: { name: '终焉吞世', type: 'dark', power: 68, acc: 0.86, cost: 2, desc: '吞噬现世与希望。' } }
+  voidmaw: { name: '虚渊终焉', dim: 'dark',  atk: 33, def: 23, spd: 16, cost: 24, lv: 12, move: { name: '终焉吞世', type: 'dark', power: 68, acc: 0.86, cost: 2, desc: '吞噬现世与希望。' } },
+  aureon:  { name: '曦辉神翼', dim: 'light', atk: 35, def: 27, spd: 20, cost: 30, lv: 14, move: { name: '永晓天启', type: 'light', power: 74, acc: 0.86, cost: 2, desc: '以神翼展开永昼天启。' } },
+  nyxos:   { name: '永夜龙皇', dim: 'dark',  atk: 37, def: 26, spd: 18, cost: 30, lv: 14, move: { name: '永夜葬送', type: 'dark', power: 74, acc: 0.86, cost: 2, desc: '以龙皇之名葬送光明。' } }
 };
 
 /* ---------------- 区域事件点 ----------------
@@ -130,6 +144,20 @@ const ZONES = [
         title: 'B-03 · 裂隙石碑',
         text: '裂隙边缘的石碑半浸在光里：『光渊之门不为强者而开，只为愿意把光分给别人的训练师而开。』\n\n碑前的裂隙微微发亮，仿佛在回应你。',
         reward: { crystals: 8 } }
+    ] },
+  { id: 'B-04', name: '晨昏残响', desc: '主线之后的终局地带：光与暗的余响在此交汇，曦辉与永夜盘踞。',
+    species: [ ['aureon', .3], ['nyxos', .3], ['solara', .2], ['voidmaw', .2] ],
+    req: 3, boss: { id: 'nyxos', name: '永夜龙皇 · 冕', lv: 13, hpMul: 1.5, atkMul: 1.2 },
+    events: [
+      { id: 'B-04-npc', type: 'npc', name: '渊行者 · 澜', icon: '人', x: 8.6, z: -2.4,
+        team: [ { id: 'solara', lv: 12, name: '澜的辉耀圣灵' }, { id: 'aureon', lv: 12, name: '澜的曦辉天翼' }, { id: 'voidmaw', lv: 12, name: '澜的虚渊巨口' } ],
+        intro: '「连渊祖都倒在了你面前……那么，晨昏残响的另一头，也交给你了。」',
+        win: '「永夜龙皇不是终点，是开始。收下这些，替我看看那条晨昏线的尽头。」',
+        reward: { coins: 120, potions: 4, crystals: 8 } },
+      { id: 'B-04-stele', type: 'stele', name: '晨昏石碑', icon: '碑', x: -8.6, z: 2.4,
+        title: 'B-04 · 晨昏石碑',
+        text: '石碑一半浸在光里、一半沉在夜里：『光渊从未闭合——它只是在等待愿意同时握住光与暗的人。』\n\n碑身微微震颤，晨昏的余响在回应你的足迹。',
+        reward: { crystals: 10 } }
     ] }
 ];
 const ZONE_MAP = Object.fromEntries(ZONES.map((z) => [z.id, z]));
@@ -239,7 +267,9 @@ function idleFight() {
   if (m.hp <= m.maxHp * 0.2) { setIdle(false); toast('挂机停止：' + monName(m) + ' HP 过低，先回复再挂'); return; }
   const z = zone();
   const sp = rollSpecies(z);
-  const lv = clamp(1 + Math.floor(state.zoneIdx * 2 + (z.req === 0 ? 0 : 1) + Math.random() * 2.2), 1, 12);
+  const lv = state.zoneIdx >= 3
+    ? clamp(10 + Math.floor(Math.random() * 4), 10, 14)
+    : clamp(1 + Math.floor(state.zoneIdx * 2 + (z.req === 0 ? 0 : 1) + Math.random() * 2.2), 1, 12);
   const win = Math.random() < clamp(0.55 + (m.level - lv) * 0.12, 0.3, 0.95);
   const exp = Math.max(1, Math.round((12 + lv * 4) * (win ? 0.35 : 0.15)));
   const coins = win ? Math.round((6 + lv * 2) * 0.4) : 0;
@@ -400,13 +430,14 @@ const ACHIEVEMENTS = [
   { id: 'deep-dive', name: '深入裂隙', desc: '解锁 B-03 · 裂隙深渊。', reward: 25, check: () => state.zoneIdx >= 2 || (state.bosses || []).includes('B-02') },
   { id: 'clear', name: '渊行者', desc: '击败最终的终焉守卫。', reward: 50, check: () => state.cleared === true },
   { id: 'evo-first', name: '觉醒之始', desc: '完成第一次怪兽进化。', reward: 15, check: () => (state.collection || []).some((m) => m.evo === true) },
-  { id: 'evo-all', name: '八象全开', desc: '集齐 8 种进化形态。', reward: 40, check: () => Object.keys(EVOS).filter((id) => state.collection.some((m) => m.species === id && m.evo === true)).length >= Object.keys(EVOS).length },
+  { id: 'evo-all', name: '万象全开', desc: '集齐全部 10 种进化形态。', reward: 40, check: () => Object.keys(EVOS).filter((id) => state.collection.some((m) => m.species === id && m.evo === true)).length >= Object.keys(EVOS).length },
   { id: 'lv10', name: '久经历练', desc: '训练师达到 Lv.10。', reward: 30, check: () => state.trainerLv >= 10 },
-  { id: 'dex-all', name: '光渊全录', desc: '在图鉴中收录全部 8 种怪兽。', reward: 60, check: () => (state.dex || []).length >= SPECIES.length },
+  { id: 'dex-all', name: '光渊全录', desc: '在图鉴中收录全部 10 种怪兽。', reward: 60, check: () => (state.dex || []).length >= SPECIES.length },
   { id: 'rich', name: '小有积蓄', desc: '持有 200 金币。', reward: 20, check: () => state.coins >= 200 },
   { id: 'corridor-10', name: '回廊行者', desc: '在光渊回廊中到达第 10 层。', reward: 30, check: () => ((state.corridor && state.corridor.bestEver) || 0) >= 10 }
   ,{ id: 'shiny', name: '星光猎手', desc: '捕获一只异色怪兽。', reward: 30, check: () => (state.collection || []).some((m) => m.shiny === true) }
   ,{ id: 'gear-first', name: '初装在身', desc: '获得第一件装备。', reward: 15, check: () => (state.gear || []).length >= 1 || (state.collection || []).some((m) => m.equip && Object.values(m.equip).some(Boolean)) }
+  ,{ id: 'abyss', name: '晨昏之主', desc: '击败终局区 B-04 的永夜龙皇。', reward: 80, check: () => (state.bosses || []).includes('B-04') }
 ];
 
 /* ---------------- 音效（WebAudio 程序化合成，零素材） ---------------- */
@@ -569,6 +600,22 @@ function buildMonsterSVG(speciesId, opts = {}) {
     else if (speciesId === 'voidmaw') base = E(50, 52, 44, 38, '#1c1236') + E(50, 52, 35, 30, '#2a1b4d') + E(50, 56, 24, 21, '#08040f')
       + E(50, 56, 14, 12, '#3a1d6e') + E(50, 56, 6, 5, c1) + P('M 22 34 L 28 12 L 37 30 Z', c2)
       + P('M 63 30 L 72 12 L 78 34 Z', c2) + P('M 24 74 L 30 92 L 38 78 Z', c2) + P('M 62 78 L 70 92 L 76 74 Z', c2);
+    else if (speciesId === 'aureon') base = P('M 10 48 C 24 30 38 24 50 26 C 62 24 76 30 90 48 C 76 44 66 46 58 52 C 66 55 70 60 72 66 C 60 61 54 62 50 66 C 46 62 40 61 28 66 C 30 60 34 55 42 52 C 34 46 24 44 10 48 Z', c2)
+      + E(50, 54, 17, 26, c1)
+      + E(50, 68, 11, 15, '#fff7d6')
+      + E(43, 46, 4, 5.4, '#3d2a12') + E(57, 46, 4, 5.4, '#3d2a12')
+      + P('M 46 56 L 50 60 L 54 56 L 52 64 L 48 64 Z', '#3d2a12')
+      + P('M 45 18 L 50 4 L 55 18 L 50 25 Z', c1)
+      + E(50, 29, 7, 5, c2)
+      + G(50, 42, 2.6, '#fff7d6') + G(22, 44, 2, c1) + G(78, 44, 2, c1);
+    else if (speciesId === 'nyxos') base = P('M 6 60 C 18 36 34 28 50 28 C 66 28 82 36 94 60 C 80 53 72 54 66 59 C 73 64 75 69 75 73 C 62 67 56 68 50 72 C 44 68 38 67 25 73 C 25 69 27 64 34 59 C 28 54 20 53 6 60 Z', '#2a1b4d')
+      + E(50, 55, 20, 25, c2)
+      + E(50, 61, 13, 17, '#1c1236')
+      + P('M 33 33 L 22 8 L 43 29 Z', c1) + P('M 67 33 L 78 8 L 57 29 Z', c1)
+      + E(43, 51, 4.4, 5.6, '#ff5c7a') + E(57, 51, 4.4, 5.6, '#ff5c7a')
+      + P('M 42 67 L 46 63 L 50 68 L 54 63 L 58 67 L 54 78 L 46 78 Z', '#f3ecff')
+      + P('M 50 6 L 57 17 L 50 26 L 43 17 Z', c1)
+      + G(50, 78, 6, c1, 0.85);
     // 进化光环：外圈光冠 + 星芒 + 皇冠
     const halo = '<circle cx="50" cy="54" r="46" fill="none" stroke="' + c1 + '" stroke-width="2.4" opacity="0.75"/>'
       + '<circle cx="50" cy="54" r="40" fill="none" stroke="' + c1 + '" stroke-width="1.2" opacity="0.45" stroke-dasharray="4 6"/>'
@@ -654,6 +701,25 @@ function buildMonsterSVG(speciesId, opts = {}) {
       + P('M 24 74 L 30 92 L 38 78 Z', c2)
       + P('M 62 78 L 70 92 L 76 74 Z', c2)
       + G(50, 32, 2.6, c1) + G(34, 52, 2, c1) + G(66, 52, 2, c1);
+  } else if (speciesId === 'aureon') {
+    art = P('M 8 50 C 24 28 38 22 50 24 C 62 22 76 28 92 50 C 76 45 66 47 58 53 C 66 56 70 61 72 68 C 60 63 54 63 50 68 C 46 63 40 63 28 68 C 30 61 34 56 42 53 C 34 47 24 45 8 50 Z', c2)
+      + E(50, 52, 18, 27, c1)
+      + E(50, 68, 12, 16, '#fff7d6')
+      + E(43, 44, 4.2, 5.6, '#3d2a12') + E(57, 44, 4.2, 5.6, '#3d2a12')
+      + P('M 46 54 L 50 58 L 54 54 L 52 62 L 48 62 Z', '#3d2a12')
+      + P('M 45 16 L 50 2 L 55 16 L 50 24 Z', c1)
+      + E(50, 27, 7.4, 5.2, c2)
+      + G(50, 40, 2.6, '#fff7d6') + G(20, 46, 2, c1) + G(80, 46, 2, c1)
+      + G(50, 82, 4, c1, 0.7);
+  } else if (speciesId === 'nyxos') {
+    art = P('M 4 62 C 16 36 34 26 50 26 C 66 26 84 36 96 62 C 80 55 72 56 66 61 C 73 66 75 71 75 75 C 62 69 56 70 50 74 C 44 70 38 69 25 75 C 25 71 27 66 34 61 C 28 56 20 55 4 62 Z', '#2a1b4d')
+      + E(50, 55, 20, 26, c2)
+      + E(50, 62, 13, 17, '#1c1236')
+      + P('M 32 32 L 20 6 L 42 28 Z', c1) + P('M 68 32 L 80 6 L 58 28 Z', c1)
+      + E(43, 50, 4.4, 5.6, '#ff5c7a') + E(57, 50, 4.4, 5.6, '#ff5c7a')
+      + P('M 42 67 L 46 63 L 50 68 L 54 63 L 58 67 L 54 78 L 46 78 Z', '#f3ecff')
+      + P('M 50 4 L 57 16 L 50 25 L 43 16 Z', c1)
+      + G(50, 80, 6, c1, 0.85) + G(50, 16, 2.4, c1);
   }
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
     + '<defs><radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="' + c1 + '" stop-opacity="0.38"/><stop offset="100%" stop-color="' + c1 + '" stop-opacity="0"/></radialGradient></defs>'
@@ -956,6 +1022,7 @@ function trainerReaction(cls) {
 const STORY_INTRO = { id: 'intro', title: 'B-01 · 锈熄街区', text: '3088 年。地下城的光源正在熄灭，暗影从穹顶裂隙渗出。作为新晋训练师，你带着一只能量不稳的微光萤，走进了锈熄街区。' };
 const STORY_Z2 = { id: 'z2', title: 'B-02 · 冷却中枢', text: '你击退了看守兽。管道深处传来低鸣，冷却中枢的雾气里，光与暗的灵体正被同一股力量吸引。地下城更深处的裂隙……在召唤你。' };
 const STORY_END = { id: 'end', title: 'B-03 · 裂隙深处', text: '终焉守卫倒下时，整座地下城的光重新亮起。裂隙中浮现出光与暗共生的纹路——那是 3088 年的第一缕“新光”。' };
+const STORY_B4 = { id: 'b4', title: 'B-04 · 晨昏残响', text: '裂隙闭合之后，地下城更深处传来新的回响——那里光与暗尚未分家，晨昏一线同时亮着两色。曦辉天翼与永夜渊龙盘踞于此，终局的探索，从晨昏残响开始。' };
 
 function showStory(story) {
   const el = $('#story');
@@ -1163,7 +1230,13 @@ function currentGoal() {
   if (!state.cleared) {
     return { short: '最终首领', title: '裂隙的终焉', desc: '在裂隙深渊探索满 ' + EXPLORE_NEED + ' 次后挑战首领「' + zone().boss.name + '」，让地下城重现光明。', done: false };
   }
-  return { short: '已完成', title: '渊行者', desc: '主线已完成。你已掌握光与暗的回响，可以继续捕获全图鉴。', done: true };
+  if (state.zoneIdx < ZONES.length - 1) {
+    return { short: '终局探索', title: '晨昏残响', desc: '主线已完成！终局区 ' + ZONES[state.zoneIdx + 1].id + ' · ' + ZONES[state.zoneIdx + 1].name + ' 已解锁，点击左上角区域名称前往，挑战更强的曦辉与永夜。', done: false };
+  }
+  if (!(state.bosses || []).includes('B-04')) {
+    return { short: '晨昏龙皇', title: '终局的回响', desc: '在晨昏残响探索满 ' + EXPLORE_NEED + ' 次后，挑战终局首领「' + zone().boss.name + '」。', done: false };
+  }
+  return { short: '已完成', title: '渊行者', desc: '主线与终局区都已完成。你已同时握住光与暗，可以继续捕获全图鉴、打磨装备，或闯光渊回廊。', done: true };
 }
 
 function openSheet(title, bodyHtml) {
@@ -1713,6 +1786,7 @@ function renderZoneSheet() {
       if (i > state.zoneIdx) return;
       state.zoneIdx = i; state.explored = 0; saveState(); buildStructures(); renderHud(); closeSheet();
       toast('来到 ' + ZONES[i].id + ' · ' + ZONES[i].name);
+      if (ZONES[i].id === 'B-04' && !state.storySeen.includes('b4')) setTimeout(() => showStory(STORY_B4), 250);
       stageFx.pulse();
     };
   });
@@ -1969,7 +2043,9 @@ function startWild() {
     return;
   }
   const sp = rollSpecies(z);
-  const lv = clamp(1 + Math.floor(state.zoneIdx * 2 + (z.req === 0 ? 0 : 1) + Math.random() * 2.2), 1, 12);
+  const lv = state.zoneIdx >= 3
+    ? clamp(10 + Math.floor(Math.random() * 4), 10, 14)
+    : clamp(1 + Math.floor(state.zoneIdx * 2 + (z.req === 0 ? 0 : 1) + Math.random() * 2.2), 1, 12);
   const en = newInstance(sp, lv, false);
   enterBattle(en, false);
 }
@@ -2598,7 +2674,12 @@ async function handleEnemyDefeated() {
     else if (zone().id === 'B-02' && state.zoneIdx < 2) { state.zoneIdx = 2; toast('新区域解锁：B-03 · 裂隙深渊'); }
     else if (zone().id === 'B-03' && !state.cleared) {
       state.cleared = true;
+      if (state.zoneIdx < 3) { state.zoneIdx = 3; toast('终局区解锁：B-04 · 晨昏残响'); }
       setTimeout(() => { $('#ending').classList.remove('hidden'); showStory(STORY_END); }, 400);
+    }
+    else if (zone().id === 'B-04') {
+      state.coins += 200; state.crystals += 20;
+      toast('晨昏线的尽头已被照亮——你成为渊境的守望者！ +200 金币 +20 晶核');
     }
     state.explored = 0;
   }
@@ -2726,7 +2807,10 @@ function init() {
   $('#btlFlee').onclick = retreatBattle;
   $('#itemBack').onclick = () => { closePanels(); };
   $('#swapBack').onclick = () => { closePanels(); };
-  $('#endingClose').onclick = () => $('#ending').classList.add('hidden');
+  $('#endingClose').onclick = () => {
+    $('#ending').classList.add('hidden');
+    if (!state.storySeen.includes('b4')) setTimeout(() => showStory(STORY_B4), 250);
+  };
 
   // 主场景点击 = 探索一步
   $('#app').addEventListener('click', (e) => {

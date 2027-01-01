@@ -3,7 +3,7 @@
 //
 // 建模对象与外观：
 //   1) 地下城广场：圆环石台、能量核心底座、传送门拱门、立柱（带霓虹灯带）、悬浮广告牌、
-//      管线弯头、悬浮水晶、栏杆。B-01 锈熄街区（暖橙）/ B-02 冷却中枢（青蓝）/ B-03 裂隙深渊（紫）。
+//      管线弯头、悬浮水晶、栏杆。B-01 锈熄街区（暖橙）/ B-02 冷却中枢（青蓝）/ B-03 裂隙深渊（紫）/ B-04 晨昏残响（金红）。
 //   2) 训练师 Kael：黑色短发 + 战术目镜、黑色连帽夹克 + 工装裤护膝 + 战术靴、
 //      腕表 / 腰挂终端、左手匕首。受击/出招/欢呼有动作反馈。
 //   3) 同伴怪兽「微光萤」：暖橙发光球形身体、额头三枚光斑、尖耳+触角、圆眼高光、腮红、
@@ -17,7 +17,7 @@ import * as THREE from 'three';
 const gameHost = () => window.__GY_BRIDGE || window.__GY;
 
 // 2026-12 视觉对齐《雾锁山门》：墨金（暖灯/烛火）+ 冷夜（暗部/夜雾）的互补配色，
-// 三区仍以 暖金 / 青霜 / 紫电 区分，但压低霓虹饱和、拉高空气感。
+// 四区以 暖金 / 青霜 / 紫电 / 金红 区分，但压低霓虹饱和、拉高空气感。
 const THEMES = {
   'B-01': {
     sky: 0x0b0a10, fog: 0x0e0c14, ground: 0x1a1720, ground2: 0x2a2432,
@@ -33,6 +33,11 @@ const THEMES = {
     sky: 0x0e0a18, fog: 0x120d1e, ground: 0x1c1630, ground2: 0x2e2350,
     accent: 0xc0a2e8, accent2: 0x8f6fcf, rim: 0x6a54a8, portal: 0xe0cff5, crystal: 0xb99be8,
     moon: 0x8068c8, hemi: 0x3a2e5a
+  },
+  'B-04': {
+    sky: 0x160b0c, fog: 0x1c0e10, ground: 0x241418, ground2: 0x3c2024,
+    accent: 0xffb08a, accent2: 0xd8845a, rim: 0xa85a44, portal: 0xffd8b0, crystal: 0xffb08a,
+    moon: 0xe08a5a, hemi: 0x4a2c26
   },
 };
 
@@ -65,6 +70,12 @@ const BUILDINGS = {
     { x: 9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.2, top: 3.4, kind: 'temple', name: '裂隙圣殿', front: 's' },
     { x: -9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.35, top: 3.4, kind: 'block', name: '守望者石屋', front: 'n', rows: 2, cols: 3 },
     { x: 9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.2, top: 3.4, kind: 'temple', name: '祭坛遗址', front: 'n' },
+  ],
+  'B-04': [
+    { x: -9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.0, top: 4.4, kind: 'tower', name: '晨昏灯塔', front: 's' },
+    { x: 9.7, z: -7.08, w: 3.8, d: 2.8, h: 2.2, top: 3.4, kind: 'temple', name: '双辉圣殿', front: 's' },
+    { x: -9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.35, top: 3.4, kind: 'block', name: '余响驿站', front: 'n', rows: 2, cols: 3 },
+    { x: 9.7, z: 7.08, w: 3.8, d: 2.8, h: 2.2, top: 3.4, kind: 'temple', name: '残响祭坛', front: 'n' },
   ],
 };
 // 镜头遮挡用的建筑矩形（三区位置一致，top 取三区里最高的那栋）
@@ -476,6 +487,8 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
     noctis:  { body: 0x1f1c3a, em: 0x0c0a20, ei: 0.5, light: 0x8f6fff, eye: 0x05050c, cheek: 0x3a2a6a, cheekEm: 0x180c38 },
     solara:  { body: 0xffe08a, em: 0xd8a020, ei: 0.95, light: 0xffffff, eye: 0x3a2408, cheek: 0xffb060, cheekEm: 0xa05010 },
     voidmaw: { body: 0x241a3c, em: 0x0a0618, ei: 0.45, light: 0xc08cff, eye: 0x020208, cheek: 0x4a2a8a, cheekEm: 0x1a0838 },
+    aureon:  { body: 0xffd9a0, em: 0xd88a2a, ei: 0.9, light: 0xfff4d6, eye: 0x33220a, cheek: 0xffb070, cheekEm: 0xa05010 },
+    nyxos:   { body: 0x1a1230, em: 0x0a0618, ei: 0.55, light: 0x7a5cff, eye: 0x050408, cheek: 0x3a2266, cheekEm: 0x160a30 },
   };
   const p = PAL[sp] || PAL.lumi;
 
@@ -494,6 +507,8 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
     noctis:{ r: 0.5,  sy: 0.9,  sz: 0.95, ears: 'horn',  ear: [0.12, 0.3], tail: 'spike',  wing: true,  fin: false, horn: true,  eyes: [0.2, 0.6] },
     solara:{ r: 0.5,  sy: 1.02, sz: 0.9,  ears: 'halo',  ear: [0.1, 0.26], tail: 'feather', wing: true,  fin: false, horn: true,  eyes: [0.19, 0.64] },
     voidmaw:{ r: 0.54, sy: 0.95, sz: 1.0, ears: 'horn',  ear: [0.13, 0.3], tail: 'wisp',   wing: false, fin: true,  horn: true,  eyes: [0.21, 0.62] },
+    aureon: { r: 0.52, sy: 1.0,  sz: 0.92, ears: 'halo',  ear: [0.1, 0.26],  tail: 'feather', wing: true, fin: false, horn: true, eyes: [0.19, 0.63] },
+    nyxos:  { r: 0.55, sy: 0.95, sz: 1.0,  ears: 'horn',  ear: [0.14, 0.3],  tail: 'spike',  wing: true,  fin: true,  horn: true,  eyes: [0.21, 0.61] },
   };
   const sh = SHAPE[sp] || SHAPE.lumi;
   const R = sh.r;
@@ -527,11 +542,11 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
   }
 
   // —— 头灯：光环 / 尖角 / 圆顶（跟 head，可单独旋转/缩放）——
-  const domePos = { x: 0, y: bodyY + (sp === 'solara' || sp === 'mirus' ? R * 1.05 : (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw') ? R * 1.05 : R * 1.0), z: sp === 'solara' || sp === 'mirus' ? 0 : (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw' ? 0.02 : 0.05) };
+  const domePos = { x: 0, y: bodyY + (sp === 'solara' || sp === 'mirus' || sp === 'aureon' ? R * 1.05 : (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw' || sp === 'nyxos') ? R * 1.05 : R * 1.0), z: sp === 'solara' || sp === 'mirus' || sp === 'aureon' ? 0 : (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw' || sp === 'nyxos' ? 0.02 : 0.05) };
   rig.bone('dome', 'head', domePos.x, domePos.y, domePos.z);
-  if (sp === 'solara' || sp === 'mirus') {
+  if (sp === 'solara' || sp === 'mirus' || sp === 'aureon') {
     rig.addLocal(new THREE.TorusGeometry(R * 0.55, 0.03, 8, 28), lightMat, 'dome', 0, 0, 0, { rx: Math.PI / 2 });
-  } else if (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw') {
+  } else if (sp === 'glint' || sp === 'noctis' || sp === 'voidmaw' || sp === 'nyxos') {
     rig.addLocal(new THREE.ConeGeometry(R * 0.16, R * 0.5, 10), lightMat, 'dome', 0, 0, 0);
   } else {
     rig.addLocal(new THREE.CapsuleGeometry(R * 0.1, R * 0.12, 6, 12), lightMat, 'dome', 0, 0, 0, { rx: 0.4 });
@@ -941,8 +956,8 @@ function buildMap(theme, key) {
   for (let k = 0; k < 4; k++) addMesh(vent, new THREE.BoxGeometry(0.72, 0.03, 0.08), neon2, 0, 0.105, -0.3 + k * 0.2);
   props.push(vent);
 
-  // —— 三区环境差异化：B-02 冷却管道 + 蒸汽；B-03 裂隙浮石；B-01 暖灯招牌 ——
-  const steam = [], rocks = [];
+  // —— 四区环境差异化：B-02 冷却管道 + 蒸汽；B-03 裂隙浮石；B-04 晨昏棱镜；B-01 暖灯招牌 ——
+  const steam = [], rocks = [], prisms = [];
   if (key === 'B-02') {
     // 一面冷却主管：粗管 + 阀门 + 冷凝滴
     const pipeRoot = grp(root, -11.3, 0, 0.6);
@@ -978,6 +993,23 @@ function buildMap(theme, key) {
     }
     const rbuilt = rr.build('rocks');
     root.add(rbuilt.group);
+  } else if (key === 'B-04') {
+    // 晨昏棱镜：几枚悬浮双色棱镜（暖金本体 + 冷青光环），随呼吸缓缓明灭
+    const prismMat = mat(0xffb08a, { rough: 0.35, metal: 0.1, emissive: 0x8a3a1a, ei: 0.9 });
+    const prismCool = glowMat(0x9fd3dc, 1.5);
+    const prisms = [];
+    const prr = SkinRig();
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 * Math.PI * 2 + 0.9, rad = 6 + (i % 2) * 1.6;
+      const px0 = Math.cos(a) * rad, py0 = 1.8 + (i % 3) * 0.5, pz0 = Math.sin(a) * rad * 0.8 - 1.2;
+      prr.bone('prism' + i, null, px0, py0, pz0, i * 0.9, 0, i * 0.4);
+      prr.addLocal(new THREE.OctahedronGeometry(0.34 + (i % 2) * 0.12, 0), prismMat, 'prism' + i);
+      prr.bone('ring' + i, 'prism' + i, 0, -0.6, 0);
+      prr.addLocal(new THREE.TorusGeometry(0.5 + (i % 2) * 0.1, 0.016, 6, 22), prismCool, 'ring' + i);
+      prisms.push({ prism: prr.bones['prism' + i], ring: prr.bones['ring' + i], baseY: py0, phase: i * 1.6 });
+    }
+    const prbuilt = prr.build('prisms');
+    root.add(prbuilt.group);
   } else {
     // B-01：两盏暖色立式灯柱 + 断墙残段
     const lampMat = glowMat(0xffb347, 1.8);
@@ -1183,7 +1215,7 @@ function buildMap(theme, key) {
   const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0x9fc4ff, size: 0.07, transparent: true, opacity: 0.7, depthWrite: false }));
   root.add(stars);
 
-  root.userData.parts = { gate, portalDisc, portalDisc2, portalRing, portalRing2, gateLight, coreOrb, coreCage, coreCage2, coreLight, pillars, billboards, crystals, props, liquid, liquidMat, steam, rocks, stars, neon, neon2, crystalMat: crystal, screen, portalMat, portalMat2, loop, loop2 };
+  root.userData.parts = { gate, portalDisc, portalDisc2, portalRing, portalRing2, gateLight, coreOrb, coreCage, coreCage2, coreLight, pillars, billboards, crystals, props, liquid, liquidMat, steam, rocks, prisms, stars, neon, neon2, crystalMat: crystal, screen, portalMat, portalMat2, loop, loop2 };
   root.userData.walls = walls;
 
   // —— 可收集物「光尘结晶 / 补给箱」：地图上 3 处发光物件，靠近自动拾取 ——
@@ -1233,7 +1265,8 @@ function buildMap(theme, key) {
   const EV_MAP = {
     'B-01': { npc: { x: 8.6, z: 2.4, label: '流浪训练师 · 阿澈' }, stele: { x: -8.6, z: -2.4, label: '锈蚀石碑' } },
     'B-02': { npc: { x: -8.6, z: 2.4, label: '管线工程师 · 洛' }, stele: { x: 8.6, z: -2.4, label: '冷却石碑' } },
-    'B-03': { npc: { x: -8.6, z: -2.4, label: '渊行者 · 岚' }, stele: { x: 8.6, z: 2.4, label: '裂隙石碑' } }
+    'B-03': { npc: { x: -8.6, z: -2.4, label: '渊行者 · 岚' }, stele: { x: 8.6, z: 2.4, label: '裂隙石碑' } },
+    'B-04': { npc: { x: 8.6, z: -2.4, label: '渊行者 · 澜' }, stele: { x: -8.6, z: 2.4, label: '晨昏石碑' } }
   };
   const spotsFor = EV_MAP[key] || EV_MAP['B-01'];
   const EVENT_SPOTS = [
@@ -1322,6 +1355,23 @@ function makeFloorTexture(key, theme) {
     for (let i = 0; i < 12; i++) g.fillRect(0, i * 64 + 8, w, 6);
     g.strokeStyle = 'rgba(90,220,255,0.18)'; g.lineWidth = 4;
     g.beginPath(); g.ellipse(w / 2, h / 2, 300, 210, 0, 0, Math.PI * 2); g.stroke();
+  } else if (key === 'B-04') {
+    // 晨昏纹路：暖金大环 + 冷青细环 + 贯穿的晨昏线
+    g.strokeStyle = 'rgba(255,176,138,0.22)'; g.lineWidth = 5;
+    g.beginPath(); g.arc(w / 2, h / 2, 240, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(140,220,235,0.16)'; g.lineWidth = 2;
+    g.beginPath(); g.arc(w / 2, h / 2, 330, 0, Math.PI * 2); g.stroke();
+    const band = g.createLinearGradient(0, 0, w, h);
+    band.addColorStop(0, 'rgba(255,190,120,0.14)');
+    band.addColorStop(0.5, 'rgba(255,220,170,0.22)');
+    band.addColorStop(1, 'rgba(120,190,220,0.14)');
+    g.strokeStyle = band; g.lineWidth = 26;
+    g.beginPath(); g.moveTo(w * 0.1, h * 0.92); g.lineTo(w * 0.9, h * 0.08); g.stroke();
+    g.fillStyle = 'rgba(255,200,140,0.3)';
+    for (let i = 0; i < 14; i++) {
+      const a = i / 14 * Math.PI * 2, r = 240;
+      g.fillRect(w / 2 + Math.cos(a) * r - 4, h / 2 + Math.sin(a) * r - 4, 8, 8);
+    }
   } else {
     // 暗紫裂隙 + 符文环
     g.strokeStyle = 'rgba(190,150,255,0.20)'; g.lineWidth = 2;
@@ -2333,7 +2383,7 @@ function createDiorama() {
 
   // 从游戏存档中的区域同步到地图：切图 + 把角色放到该地图的落点
   function placeOnZone(key) {
-    const spawn = { 'B-01': [0, 3.0, Math.PI], 'B-02': [-3.4, 2.6, Math.PI * 0.5], 'B-03': [0, 3.2, Math.PI] }[key] || [0, 3.0, Math.PI];
+    const spawn = { 'B-01': [0, 3.0, Math.PI], 'B-02': [-3.4, 2.6, Math.PI * 0.5], 'B-03': [0, 3.2, Math.PI], 'B-04': [0, 3.2, Math.PI] }[key] || [0, 3.0, Math.PI];
     teleportPlayer(spawn[0], spawn[1], spawn[2]);
   }
 
@@ -2752,6 +2802,14 @@ function createDiorama() {
       const t = (elapsed * 0.18 + i * 0.37) % 1;
       sb.position.y = 1.0 + t * 2.2;
       sb.scale.setScalar(0.35 + 0.65 * Math.sin(t * Math.PI));
+    }
+    // B-04 晨昏棱镜：缓缓升降 + 自转，光环反向摆动
+    for (let i = 0; i < P.prisms.length; i++) {
+      const pm = P.prisms[i];
+      pm.prism.position.y = pm.baseY + Math.sin(elapsed * 0.6 + pm.phase) * 0.18;
+      pm.prism.rotation.y += dt * 0.4;
+      pm.ring.rotation.z = -elapsed * 0.5 + i;
+      pm.ring.rotation.x = Math.sin(elapsed * 1.1 + i) * 0.3;
     }
     // —— 事件点：NPC / 石碑 发光与「靠近触发」提示 ——
     let nearEvNow = null;
