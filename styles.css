@@ -12,6 +12,11 @@ button{font-family:inherit;color:inherit}
 #scene{position:absolute;inset:0;width:100%;height:100%;display:block}
 #app.is-battle .hud,#app.is-battle .action-bar,#app.is-battle .story,#app.is-battle .toast{display:none}
 #vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(100% 70% at 50% 42%,transparent 35%,rgba(0,0,0,.55) 100%),linear-gradient(180deg,rgba(4,7,14,.65) 0%,transparent 22%,transparent 70%,rgba(3,5,11,.92) 100%)}
+
+/* —— 阶段17：3D 场景照片背景层（盖在 2D 画布之上、3D 舞台之下，按区域切换；仅 3D 模式显示）—— */
+#bgPhoto{position:absolute;inset:0;background-position:center;background-size:cover;background-repeat:no-repeat;opacity:0;transition:opacity .8s ease;pointer-events:none}
+html.stage3d-on #bgPhoto.show{opacity:1}
+#bgPhoto::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(4,7,14,.72) 0%,rgba(4,7,14,.42) 26%,rgba(4,7,14,.42) 62%,rgba(3,5,11,.88) 100%),radial-gradient(120% 90% at 50% 45%,transparent 42%,rgba(3,5,11,.62) 100%)}
 .hud{position:absolute;top:calc(10px + var(--safe-t));left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;z-index:5;pointer-events:none}
 .hud-left{display:flex;flex-direction:column;gap:6px}
 .hud-zone{display:inline-flex;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line);padding:6px 12px;border-radius:999px;backdrop-filter:blur(8px);font-size:13px;letter-spacing:.04em}

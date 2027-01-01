@@ -2455,6 +2455,30 @@ function createDiorama() {
   let activeBattle = false;
   let lastZoneIdx = ((gameHost()?.state?.zoneIdx) | 0) || 0;
 
+  /* 区域照片背景（Pexels 免费许可）：setTheme 时同步切换 #bgPhoto */
+  const BG_PHOTO = {
+    'B-01': 'assets/bg-b01.jpg',
+    'B-02': 'assets/bg-b02.jpg',
+    'B-03': 'assets/bg-b03.jpg',
+    'B-04': 'assets/bg-b04.jpg',
+    corridor: 'assets/bg-corridor.jpg'
+  };
+  const bgPhotoCache = {};
+  function applyZoneBg(key) {
+    const el = document.getElementById('bgPhoto');
+    if (!el || !BG_PHOTO[key]) return;
+    if (!bgPhotoCache[key]) {
+      const img = new Image();
+      img.onload = () => { el.style.backgroundImage = 'url("' + BG_PHOTO[key] + '")'; el.classList.add('show'); };
+      img.src = BG_PHOTO[key];
+      bgPhotoCache[key] = img;
+    } else {
+      el.style.backgroundImage = 'url("' + BG_PHOTO[key] + '")';
+      el.classList.add('show');
+    }
+  }
+  window.__applyZoneBg = applyZoneBg; /* 回廊模式等外部入口复用 */
+
   function setTheme(key) {
     if (!THEMES[key] || key === zoneKey) return;
     zoneKey = key;
@@ -2467,6 +2491,7 @@ function createDiorama() {
     dustMat.color.setHex(th.accent);
     zoneFlashMat.color.setHex(th.accent);
     markerMat.color.setHex(th.accent);
+    applyZoneBg(key);
   }
 
   // 初始选择区域

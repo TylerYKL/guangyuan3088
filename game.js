@@ -1485,6 +1485,7 @@ function corridorEnemy(floor) {
 function corridorNextFloor() {
   if (!corridorRun) corridorRun = { floor: 0 };
   corridorRun.floor++;
+  if (typeof window.__applyZoneBg === 'function') window.__applyZoneBg('corridor'); // 回廊战斗换走廊照片背景
   const en = corridorEnemy(corridorRun.floor);
   enterBattle(en, false);
   setLog('光渊回廊 · 第 ' + corridorRun.floor + ' 层：' + en.name + '（Lv.' + en.level + '）现身！');
@@ -1524,6 +1525,7 @@ async function corridorFloorCleared(e) {
   const choice = await new Promise((resolve) => { corridorResolve = resolve; });
   if (choice === 'next') { corridorNextFloor(); return; }
   corridorRun = null;
+  if (typeof window.__applyZoneBg === 'function') window.__applyZoneBg(zone().id); // 带着奖励离开：恢复区域照片
   endBattle();
   toast('已离开光渊回廊 · 本周最佳 第 ' + c.best + ' 层', 2400);
 }
@@ -1540,6 +1542,7 @@ function endCorridorRun() {
   if (!corridorRun) return 0;
   const f = corridorRun.floor;
   corridorRun = null;
+  if (typeof window.__applyZoneBg === 'function') window.__applyZoneBg(zone().id); // 离开回廊恢复区域照片
   return f;
 }
 function claimCorridorReward() {
