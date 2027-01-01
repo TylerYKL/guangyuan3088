@@ -13,6 +13,9 @@
 
 import * as THREE from 'three';
 
+// 战斗倍速（game.js 的 setBattleSpeed 写入 window.__BATTLE_SPEED）：战斗动画/特效/训练师反应按倍速加速
+const battleSpeedOf = () => (typeof window !== 'undefined' && window.__BATTLE_SPEED) || 1;
+
 // 3D 舞台与游戏本体的正式桥接（由 game.js 注册；?dev=1 时 __GY 仅作为仿真回退）
 const gameHost = () => window.__GY_BRIDGE || window.__GY;
 
@@ -1949,12 +1952,12 @@ function createDiorama() {
   }
   function fxUpdate(dt) {
     for (let i = fxAfterQ.length - 1; i >= 0; i--) {
-      fxAfterQ[i].t -= dt;
+      fxAfterQ[i].t -= dt * battleSpeedOf();
       if (fxAfterQ[i].t <= 0) { const f = fxAfterQ[i].fn; fxAfterQ.splice(i, 1); if (battle3d.active) f(); }
     }
     for (const p of fxPool) {
       if (!p.on) continue;
-      p.t += dt;
+      p.t += dt * battleSpeedOf();
       const u = p.t / p.life;
       if (u >= 1) { p.on = false; p.spr.visible = false; continue; }
       if (p.mode === 1) {
@@ -2079,7 +2082,7 @@ function createDiorama() {
       pushBattleAnim('enemy', 'intro', 0.5);
       fireRing(battle3d.enemyPos.x, battle3d.enemyPos.z, THEMES[zoneKey]?.accent ?? 0x9fe6ff, true);
     }
-    for (const a of battle3d.anims) a.t += dt;
+    for (const a of battle3d.anims) a.t += dt * battleSpeedOf();
     battle3d.anims = battle3d.anims.filter((a) => a.t < a.dur || a.hold);
 
     let eox = 0, eoz = 0, eoy = 0, erz = 0, esc = 1, espin = 0;
@@ -2715,7 +2718,7 @@ function createDiorama() {
     // 反应强度包络（叠加在基础姿态之上）：突刺 / 受击 / 欢呼
     let env = 0, reactKind = '';
     if (react.t > 0) {
-      react.t = Math.max(0, react.t - dt);
+      react.t = Math.max(0, react.t - dt * battleSpeedOf());
       const p = 1 - react.t / react.dur;
       env = Math.sin(p * Math.PI);
       reactKind = react.kind;

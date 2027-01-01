@@ -83,6 +83,7 @@ html.stage3d-on #bgPhoto.show{opacity:1}
 .battle{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:radial-gradient(120% 70% at 50% 20%,#221a1a 0%,#120e12 52%,#07060a 100%);padding-top:var(--safe-t);padding-bottom:var(--safe-b)}
 .battle-top{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 0;font-size:12px;color:var(--muted)}
 .mini{border:1px solid var(--line);background:rgba(12,20,38,.7);border-radius:999px;padding:6px 14px;font-size:12px;color:#cfe0ff}
+#btlSpeed.on{color:#ffd54a!important;border-color:rgba(255,213,74,.7)!important;text-shadow:0 0 8px rgba(255,213,74,.45)!important}
 .round-label{font-weight:700;color:#cfe0ff;letter-spacing:.08em}
 .arena{flex:1;display:flex;flex-direction:column;justify-content:space-between;padding:8px 16px 2px;position:relative;overflow:hidden}
 .arena::before{content:"";position:absolute;left:50%;top:50%;width:76vw;height:76vw;max-width:520px;max-height:520px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(201,164,92,.12) 0%,transparent 68%);pointer-events:none}

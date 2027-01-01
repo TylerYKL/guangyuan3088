@@ -8,7 +8,17 @@ const $ = (s) => document.querySelector(s);
 const rand = (n) => Math.floor(Math.random() * n);
 const pick = (a) => a[rand(a.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 战斗倍速（×1/×2/×3）：加速战斗节奏延时与 3D 动画；随存档持久化
+let battleSpeed = 1;
+window.__BATTLE_SPEED = 1; // diorama3d.js 的 3D 战斗动画按此加速
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms / battleSpeed));
+function setBattleSpeed(v) {
+  battleSpeed = (v === 2 || v === 3) ? v : 1;
+  window.__BATTLE_SPEED = battleSpeed;
+  if (state) { state.battleSpeed = battleSpeed; saveState(); }
+  const b = document.querySelector('#btlSpeed');
+  if (b) { b.textContent = '×' + battleSpeed; b.classList.toggle('on', battleSpeed > 1); }
+}
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 
 /* ---------------- 静态数据 ---------------- */
@@ -403,6 +413,7 @@ function loadState() {
     s.zoneIdx = clamp(s.zoneIdx | 0, 0, ZONES.length - 1);
     s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0); s.drinks = Math.max(0, s.drinks | 0);
     if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
+    if (![1, 2, 3].includes(s.battleSpeed)) s.battleSpeed = 1;
     s.coins = Math.max(0, s.coins | 0); s.crystals = Math.max(0, s.crystals | 0);
     s.trainerLv = Math.max(1, s.trainerLv | 0); s.xp = Math.max(0, s.xp | 0);
     s.xpToNext = Math.max(4, s.xpToNext | 0); s.explored = Math.max(0, s.explored | 0);
@@ -2865,6 +2876,7 @@ function expForLevel(lv) { return 18 + lv * 14; }
 /* ---------------- 初始化 ---------------- */
 function init() {
   state = loadState() || newState();
+  setBattleSpeed(state.battleSpeed);
   saveState();
   renderHud();
   scene.start();
@@ -2911,6 +2923,7 @@ function init() {
   $('#modal').addEventListener('click', (e) => { if (e.target === $('#modal')) closeSheet(); });
 
   $('#btlFlee').onclick = retreatBattle;
+  $('#btlSpeed').onclick = () => { setBattleSpeed(battleSpeed >= 3 ? 1 : battleSpeed + 1); sfx('click'); };
   $('#itemBack').onclick = () => { closePanels(); };
   $('#swapBack').onclick = () => { closePanels(); };
   $('#endingClose').onclick = () => {
