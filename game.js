@@ -783,7 +783,10 @@ function monoImage(speciesId, facing = 'up', evolved = false) {
   const key = speciesId + ':' + facing + (stage ? ':e' + stage : '');
   if (!svgCache[key]) {
     const img = new Image();
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(buildMonsterSVG(speciesId, { facing, evolved: stage >= 1, ascend: stage >= 2 }));
+    // 优先用 3D 模型离屏渲染的立绘（diorama3d 提供）；WebGL 不可用或模块未加载时回退 SVG
+    let url = null;
+    try { if (typeof window.__monsterPortrait === 'function') url = window.__monsterPortrait(speciesId, { evolved: stage >= 1, ascend: stage >= 2 }); } catch (e) { url = null; }
+    img.src = url || ('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(buildMonsterSVG(speciesId, { facing, evolved: stage >= 1, ascend: stage >= 2 })));
     svgCache[key] = img;
   }
   return svgCache[key];

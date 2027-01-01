@@ -727,6 +727,53 @@ function buildMonster(speciesId = 'lumi', opts = {}) {
   return built.group;
 }
 
+/* —— 怪兽 3D 立绘：离屏渲染 buildMonster 模型 → PNG dataURL（供图鉴 / 战斗头像等 2D 位置使用，
+ *    替代 SVG 程序化图；WebGL 不可用时 game.js 自动回退 SVG）—— */
+let portraitCtx = null;
+function getPortraitCtx() {
+  if (portraitCtx) return portraitCtx.ok ? portraitCtx : null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 288; canvas.height = 288;
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+    renderer.setSize(288, 288, false);
+    renderer.setPixelRatio(2);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const key = new THREE.DirectionalLight(0xfff2d8, 1.7); key.position.set(1.5, 2.6, 1.8); scene.add(key);
+    const rim = new THREE.DirectionalLight(0x8fb7ff, 0.65); rim.position.set(-1.8, 1.2, -1.5); scene.add(rim);
+    const cam = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+    portraitCtx = { ok: true, renderer, scene, cam, cache: new Map() };
+  } catch (e) {
+    portraitCtx = { ok: false };
+  }
+  return portraitCtx.ok ? portraitCtx : null;
+}
+function renderMonsterPortrait(speciesId, opts = {}) {
+  const ctx = getPortraitCtx();
+  if (!ctx) return null;
+  const key = (speciesId || 'lumi') + '|' + (opts.evolved ? 1 : 0) + '|' + (opts.ascend ? 1 : 0);
+  if (ctx.cache.has(key)) return ctx.cache.get(key);
+  const m = buildMonster(speciesId || 'lumi', { evolved: !!opts.evolved, ascend: !!opts.ascend });
+  ctx.scene.add(m);
+  const box = new THREE.Box3().setFromObject(m);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const d = Math.max(size.x, size.y, size.z) * 1.55 + 0.5;
+  ctx.cam.position.set(center.x + d * 0.22, center.y + d * 0.42, center.z + d * 0.92);
+  ctx.cam.lookAt(center.x, center.y - size.y * 0.06, center.z);
+  ctx.renderer.render(ctx.scene, ctx.cam);
+  const url = ctx.renderer.domElement.toDataURL('image/png');
+  ctx.scene.remove(m);
+  m.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => mm.dispose());
+  });
+  ctx.cache.set(key, url);
+  return url;
+}
+window.__monsterPortrait = renderMonsterPortrait;
+
 /* ================================================================
  * 三、建模：3D 地图（可行走的地下城区域）
  * ================================================================ */
