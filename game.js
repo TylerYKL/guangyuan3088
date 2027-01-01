@@ -1769,7 +1769,8 @@ function renderGuideSheet() {
 
 function renderZoneSheet() {
   const html = ZONES.map((z, i) => {
-    const locked = state.zoneIdx < i;
+    const unlocked = i <= state.zoneIdx || (i > 0 && state.bosses.includes(ZONES[i - 1].id));
+    const locked = !unlocked;
     const cleared = state.bosses.includes(z.id);
     const cur = i === state.zoneIdx;
     return '<div class="card" style="' + (locked ? 'opacity:.55' : '') + '">'
@@ -1783,7 +1784,8 @@ function renderZoneSheet() {
   document.querySelectorAll('#sheetBody [data-zone]').forEach((b) => {
     b.onclick = () => {
       const i = parseInt(b.dataset.zone, 10);
-      if (i > state.zoneIdx) return;
+      const unlocked = i <= state.zoneIdx || (i > 0 && state.bosses.includes(ZONES[i - 1].id));
+      if (!unlocked) return;
       state.zoneIdx = i; state.explored = 0; saveState(); buildStructures(); renderHud(); closeSheet();
       toast('来到 ' + ZONES[i].id + ' · ' + ZONES[i].name);
       if (ZONES[i].id === 'B-04' && !state.storySeen.includes('b4')) setTimeout(() => showStory(STORY_B4), 250);
