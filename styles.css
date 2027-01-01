@@ -13,6 +13,10 @@ button{font-family:inherit;color:inherit}
 #app.is-battle .hud,#app.is-battle .action-bar,#app.is-battle .story,#app.is-battle .toast{display:none}
 #vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(100% 70% at 50% 42%,transparent 35%,rgba(0,0,0,.55) 100%),linear-gradient(180deg,rgba(4,7,14,.65) 0%,transparent 22%,transparent 70%,rgba(3,5,11,.92) 100%)}
 
+/* —— 阶段19：战斗属性克制命中的全屏暗角闪光（JS 设置背景色，.show 时快速亮起）—— */
+#fxVignette{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:46;transition:opacity .18s ease-out}
+#fxVignette.show{opacity:1;transition:opacity .05s ease-in}
+
 /* —— 阶段17：3D 场景照片背景层（盖在 2D 画布之上、3D 舞台之下，按区域切换；仅 3D 模式显示）—— */
 #bgPhoto{position:absolute;inset:0;background-position:center;background-size:cover;background-repeat:no-repeat;opacity:0;transition:opacity .8s ease;pointer-events:none}
 html.stage3d-on #bgPhoto.show{opacity:1}

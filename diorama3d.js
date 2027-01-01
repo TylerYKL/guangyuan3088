@@ -1961,12 +1961,42 @@ function createDiorama() {
       });
     }
   }
-  // 按技能属性出手：光=星芒弹道，暗=延迟斩击，精神=三连光点
+  // 蓄力：粒子从四周向施法者胸口汇聚 + 胸口光斑
+  function fxCharge(who, color) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 0.9 + Math.random() * 0.5;
+      const x = from.x + Math.cos(a) * r, y = 0.4 + Math.random() * 1.2, z = from.z + Math.sin(a) * r;
+      const d = Math.max(0.12, Math.hypot(from.x - x, 0.95 - y, from.z - z));
+      fxParticle({
+        x, y, z, color,
+        vx: (from.x - x) / d * 3.4, vy: (0.95 - y) / d * 3.4, vz: (from.z - z) / d * 3.4,
+        life: 0.3 + Math.random() * 0.08, s0: 0.22 + Math.random() * 0.1, s1: 0.02,
+        grav: 0, drag: 0, op: 0.95, tex: Math.random() < 0.4 ? fxTexStar : fxTexGlow,
+      });
+    }
+    fxFlash(from.x, 0.95, from.z, color, 0.5, 0.22);
+  }
+  // 冲步尘土：扑击起跳时脚下扬尘
+  function fxDust(who) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < 6; i++) {
+      fxParticle({
+        x: from.x + (Math.random() - 0.5) * 0.5, y: 0.1, z: from.z + (Math.random() - 0.5) * 0.5,
+        vx: (Math.random() - 0.5) * 1.1, vy: 0.5 + Math.random() * 0.5, vz: (Math.random() - 0.5) * 1.1,
+        life: 0.4 + Math.random() * 0.2, s0: 0.3, s1: 0.06, grav: 1.4, drag: 1.8, op: 0.5, color: 0xbfae96, tex: fxTexGlow,
+      });
+    }
+  }
+  // 按技能属性出手：光=星芒弹道，暗=延迟斩击，精神=三连光点；出手前先蓄力
   function fxCast(who, type, opts) {
     const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
     const to = who === 'ally' ? battle3d.enemyPos : battle3d.allyPos;
     const dur = who === 'ally' ? 0.42 : 0.5;
     const col = type === 'light' ? 0xffe08a : type === 'dark' ? 0xb07cff : 0x9fd3dc;
+    fxCharge(who, col);
+    fxDust(who);
     if (type === 'light') {
       fxFlash(from.x, 0.95, from.z, col, 1.1, 0.28);
       fxShot({ x0: from.x, y0: 0.95, z0: from.z, x1: to.x, y1: 1.0, z1: to.z, dur, arc: 0.5, size: 0.8, color: col, tex: fxTexStar, trail: 0.03 });
@@ -1981,7 +2011,7 @@ function createDiorama() {
       }
     }
   }
-  // 命中瞬间：闪光 + 火花 + 地面冲击环 + 镜头震动 + 光源增亮（暴击/克制时更大）
+  // 命中瞬间：闪光 + 火花 + 地面冲击环 + 镜头震动 + 光源增亮（克制时更大 + 属性分化特效 + 暗角闪光）
   function fxImpact(who, opts) {
     const p = who === 'enemy' ? battle3d.enemyPos : battle3d.allyPos;
     const type = opts.type || '';
@@ -1990,8 +2020,22 @@ function createDiorama() {
     fxFlash(p.x, 1.0, p.z, col, big ? 2.4 : 1.7, 0.3);
     fxBurst(p.x, 1.0, p.z, col, big ? 22 : 14, { speed: big ? 3.3 : 2.5, size: big ? 0.5 : 0.4, up: 0.9 });
     fireRing(p.x, p.z, col, big);
-    battleShake = Math.max(battleShake, big ? 0.24 : 0.13);
-    battleFlash = Math.max(battleFlash, big ? 1.8 : 1.0);
+    if (type === 'light') {          // 圣光射线四散 + 金尘上浮
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        fxShot({ x0: p.x, y0: 1.0, z0: p.z, x1: p.x + Math.cos(a) * 1.5, y1: 1.0 + (i % 2 ? 0.6 : 0.15), z1: p.z + Math.sin(a) * 1.5, dur: 0.16, arc: 0.1, size: 0.28, color: 0xfff2c0, tex: fxTexStar });
+      }
+      fxRise(p.x, p.z, 0xffe08a, 6, 0.5);
+    } else if (type === 'dark') {    // 暗蚀内爆：漩涡收拢 + 紫雾下沉
+      fxSwirl(p.x, p.z, 0xb07cff, 8);
+      fxMist(p.x, p.z, 0x6a3fd0, 6);
+    } else if (type === 'psychic') { // 念力环波 + 青色升腾
+      fireRing(p.x, p.z, 0x9fd3dc, false);
+      fxRise(p.x, p.z, 0x9fd3dc, 6, 0.5);
+    }
+    if (big) { fxFlash(p.x, 1.05, p.z, 0xffffff, 3.0, 0.35); fireRing(p.x, p.z, 0xffffff, false); vignetteFlash(type); }
+    battleShake = Math.max(battleShake, big ? 0.3 : 0.13);
+    battleFlash = Math.max(battleFlash, big ? 2.2 : 1.0);
     if (opts.drain) {
       const other = who === 'enemy' ? battle3d.allyPos : battle3d.enemyPos;
       for (let i = 0; i < 4; i++) fxAfter(i * 0.05, () => fxShot({ x0: p.x, y0: 0.95, z0: p.z, x1: other.x, y1: 0.95, z1: other.z, dur: 0.3, arc: 0.12, size: 0.36, color: 0x8fd6a0, tex: fxTexGlow }));
@@ -2042,6 +2086,18 @@ function createDiorama() {
     fxAfterQ.length = 0;
     for (const p of fxPool) { p.on = false; p.spr.visible = false; }
     battleShake = 0; battleFlash = 0;
+  }
+
+  /* ---------------- 属性克制命中的全屏暗角闪光（DOM 叠加层） ---------------- */
+  let vigTimer = 0;
+  function vignetteFlash(type) {
+    const el = document.getElementById('fxVignette');
+    if (!el) return;
+    const rgb = type === 'light' ? '255,224,138' : type === 'dark' ? '176,124,255' : '159,211,220';
+    el.style.background = 'radial-gradient(ellipse at center, transparent 42%, rgba(' + rgb + ',0.5) 100%)';
+    el.classList.add('show');
+    clearTimeout(vigTimer);
+    vigTimer = setTimeout(() => el.classList.remove('show'), 150);
   }
 
   // 战斗镜头：从训练师身后斜上方看向敌方；画面中上留给角色、下方留给操作区
