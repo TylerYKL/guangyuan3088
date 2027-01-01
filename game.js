@@ -137,7 +137,7 @@ const RANKS = ['见习训练师', '初级训练师', '精英训练师', '渊行�
 
 /* ---------------- 存档 ---------------- */
 const SAVE_KEY = 'guangyuan3088_v1';
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 let state = null;
 
 // 存档版本迁移：老档（v1 / 无版本号）补齐新字段后升级到当前版本。
@@ -159,6 +159,12 @@ function migrateSave(s) {
     });
     s.v = 3;
   }
+  if (v < 4) {
+    if (!Array.isArray(s.gear)) s.gear = [];
+    (Array.isArray(s.collection) ? s.collection : []).forEach((m) => { if (m && typeof m === 'object' && !m.equip) m.equip = {}; });
+    if (typeof s.idleOn !== 'boolean') s.idleOn = false;
+    s.v = 4;
+  }
   if (typeof s.drinks !== 'number') s.drinks = 0;
   if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
   return true;
@@ -177,6 +183,76 @@ const TRAITS = [
 ];
 const TRAIT_MAP = {};
 TRAITS.forEach((t) => { TRAIT_MAP[t.id] = t; });
+
+/* ---------------- 装备系统：三槽位（攻击核心/装甲板/疾行靴），战斗读取点生效 ---------------- */
+const GEAR_SLOTS = [
+  { id: 'weapon', name: '攻击核心', stat: 'atk' },
+  { id: 'armor', name: '装甲板', stat: 'def' },
+  { id: 'boots', name: '疾行靴', stat: 'spd' }
+];
+const GEAR_SLOT_MAP = {};
+GEAR_SLOTS.forEach((s) => { GEAR_SLOT_MAP[s.id] = s; });
+const GEAR_RARITIES = [
+  { id: 'common', name: '普通', mul: 1, sell: 15, color: '#9fb4c8' },
+  { id: 'rare', name: '稀有', mul: 1.6, sell: 40, color: '#57e6ff' },
+  { id: 'epic', name: '史诗', mul: 2.4, sell: 110, color: '#b08cff' },
+  { id: 'legend', name: '传说', mul: 3.4, sell: 280, color: '#ffd76a' }
+];
+const GEAR_RARITY_MAP = {};
+GEAR_RARITIES.forEach((r) => { GEAR_RARITY_MAP[r.id] = r; });
+const GEAR_CAP = 24;
+let gearSeq = 0;
+function rollRarity(boss) {
+  const pool = boss
+    ? ['rare', 'rare', 'rare', 'epic', 'epic', 'legend', 'common']
+    : ['common', 'common', 'common', 'common', 'common', 'common', 'rare', 'rare', 'rare', 'epic', 'epic', 'legend'];
+  return GEAR_RARITY_MAP[pool[(Math.random() * pool.length) | 0]];
+}
+function rollGear(lv, boss = false) {
+  const rar = rollRarity(boss);
+  const slot = GEAR_SLOTS[(Math.random() * GEAR_SLOTS.length) | 0];
+  return {
+    id: 'g' + Date.now().toString(36) + (gearSeq++).toString(36),
+    slot: slot.id, rarity: rar.id, lv: Math.max(1, lv | 0),
+    val: Math.max(2, Math.round((2 + Math.max(1, lv | 0) * 0.7) * rar.mul)),
+    name: rar.name + slot.name
+  };
+}
+function eqBonus(m, slotId) {
+  const it = m && m.equip && m.equip[slotId];
+  return it && typeof it.val === 'number' ? it.val : 0;
+}
+
+/* ---------------- 挂机修炼：8 秒一跳的模拟刷怪（经验 ≈ 手动 35%，消耗 HP） ---------------- */
+const IDLE_INTERVAL = 8;
+let idleTimer = 0;
+function setIdle(on, why) {
+  state.idleOn = on === true;
+  idleTimer = 0;
+  saveState();
+  renderHud();
+  if (why) toast(why);
+}
+function idleFight() {
+  const m = activeMon();
+  if (!m || m.hp <= 0) { setIdle(false); toast('挂机停止：无可战怪兽'); return; }
+  if (m.hp <= m.maxHp * 0.2) { setIdle(false); toast('挂机停止：' + monName(m) + ' HP 过低，先回复再挂'); return; }
+  const z = zone();
+  const sp = rollSpecies(z);
+  const lv = clamp(1 + Math.floor(state.zoneIdx * 2 + (z.req === 0 ? 0 : 1) + Math.random() * 2.2), 1, 12);
+  const win = Math.random() < clamp(0.55 + (m.level - lv) * 0.12, 0.3, 0.95);
+  const exp = Math.max(1, Math.round((12 + lv * 4) * (win ? 0.35 : 0.15)));
+  const coins = win ? Math.round((6 + lv * 2) * 0.4) : 0;
+  const dmg = Math.max(1, Math.round(m.maxHp * (win ? 0.06 : 0.11)));
+  m.hp = Math.max(1, m.hp - dmg);
+  grantMonXp(m, exp);
+  state.coins += coins;
+  addTrainerXp(Math.max(1, Math.round(exp * 0.6)));
+  checkAchievements();
+  saveState();
+  renderHud();
+  toast('挂机·' + (win ? '胜' : '负') + '：+' + exp + ' 经验' + (coins ? ' +' + coins + ' 金' : '') + ' -' + dmg + ' HP', 1200);
+}
 
 function newInstance(speciesId, level, isBoss = false) {
   const sp = SPECIES_MAP[speciesId];
@@ -209,11 +285,13 @@ function newState() {
     seen: {}, caught: {}, dex: [starter.species],
     bosses: [], cleared: false,
     pickups: {},
+    gear: [],
     events: {},
     storySeen: [], tutorialSeen: [], achievements: [], createdAt: Date.now(),
     daily: { date: '', done: false, wins: 0 },
     corridor: { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 },
     autoBattle: false
+    ,idleOn: false
   };
 }
 
@@ -243,11 +321,19 @@ function loadState() {
       if (!m.uid) m.uid = 'u' + Math.random().toString(36).slice(2, 9);
       if (typeof m.shiny !== 'boolean') m.shiny = false;
       if (typeof m.trait !== 'string') m.trait = TRAITS[(Math.random() * TRAITS.length) | 0].id;
+      if (!m.equip || typeof m.equip !== 'object') m.equip = {};
+      ['weapon', 'armor', 'boots'].forEach((sl) => {
+        const it = m.equip[sl];
+        if (!it || typeof it !== 'object' || !GEAR_SLOT_MAP[it.slot] || !GEAR_RARITY_MAP[it.rarity] || typeof it.val !== 'number') m.equip[sl] = null;
+      });
     });
     if (!Array.isArray(s.dex)) s.dex = [];
     s.dex = Array.from(new Set(s.dex.filter((id) => SPECIES_MAP[id])));
     if (!s.dex.length) s.dex = [s.collection[0].species];
     if (!Array.isArray(s.bosses)) s.bosses = [];
+    if (!Array.isArray(s.gear)) s.gear = [];
+    s.gear = s.gear.filter((it) => it && typeof it === 'object' && GEAR_SLOT_MAP[it.slot] && GEAR_RARITY_MAP[it.rarity] && typeof it.val === 'number').slice(0, GEAR_CAP);
+    if (typeof s.idleOn !== 'boolean') s.idleOn = false;
     if (!Array.isArray(s.storySeen)) s.storySeen = [];
     if (!Array.isArray(s.tutorialSeen)) s.tutorialSeen = [];
     if (!Array.isArray(s.achievements)) s.achievements = [];
@@ -320,6 +406,7 @@ const ACHIEVEMENTS = [
   { id: 'rich', name: '小有积蓄', desc: '持有 200 金币。', reward: 20, check: () => state.coins >= 200 },
   { id: 'corridor-10', name: '回廊行者', desc: '在光渊回廊中到达第 10 层。', reward: 30, check: () => ((state.corridor && state.corridor.bestEver) || 0) >= 10 }
   ,{ id: 'shiny', name: '星光猎手', desc: '捕获一只异色怪兽。', reward: 30, check: () => (state.collection || []).some((m) => m.shiny === true) }
+  ,{ id: 'gear-first', name: '初装在身', desc: '获得第一件装备。', reward: 15, check: () => (state.gear || []).length >= 1 || (state.collection || []).some((m) => m.equip && Object.values(m.equip).some(Boolean)) }
 ];
 
 /* ---------------- 音效（WebAudio 程序化合成，零素材） ---------------- */
@@ -896,6 +983,9 @@ function renderHud() {
   const th = $('#teamHint'); if (th) th.textContent = state.collection.filter((m) => m.hp > 0).length + ' 只可战';
   const g = currentGoal();
   $('#goalHint').textContent = g.short;
+  const gh = $('#gearHint'); if (gh) gh.textContent = (state.gear || []).length + ' 件';
+  const ih = $('#idleHint'); if (ih) ih.textContent = state.idleOn ? '修炼中' : '关闭';
+  const ib = $('#btnIdle'); if (ib) ib.classList.toggle('primary', !!state.idleOn);
   buildStructures();
   renderPet();
 }
@@ -1367,6 +1457,66 @@ function corridorCardHtml() {
     + '<button class="btn" id="corridorClaim" ' + (claimable ? '' : 'disabled') + '>' + (claimable ? '领取周常奖励' : '周常奖励') + '</button></div></div>';
 }
 
+function renderGearSheet() {
+  const m = activeMon();
+  const slotHtml = GEAR_SLOTS.map((s) => {
+    const it = m.equip && m.equip[s.id];
+    const rar = it ? GEAR_RARITY_MAP[it.rarity] : null;
+    return '<div class="card"><div class="row"><b>' + s.name + '</b>'
+      + (it
+        ? '<span class="pill" style="color:' + rar.color + '">' + it.name + ' +' + it.val + '</span><button class="btn gear-uneq" data-slot="' + s.id + '">卸下</button>'
+        : '<span class="muted">空 · 加成 0</span>')
+      + '</div></div>';
+  }).join('');
+  const invHtml = (state.gear || []).length
+    ? state.gear.map((it) => {
+        const rar = GEAR_RARITY_MAP[it.rarity];
+        return '<div class="row"><span style="color:' + rar.color + '">' + it.name + '</span><span class="muted">Lv.' + it.lv + ' +' + it.val + '</span>'
+          + '<button class="btn gear-eq" data-id="' + it.id + '">装备</button><button class="btn gear-sell" data-id="' + it.id + '">卖 ' + rar.sell + '金</button></div>';
+      }).join('')
+    : '<p class="muted" style="margin:6px 0 0">装备库是空的。击败野生怪兽约 12% 掉落，首领必掉（稀有度更高），回廊怪 8%。</p>';
+  openSheet('装备库',
+    '<div class="card"><div class="row"><b>出战 · ' + monName(m) + ' Lv.' + m.level + '</b>'
+    + '<span class="pill light">攻 +' + eqBonus(m, 'weapon') + ' · 防 +' + eqBonus(m, 'armor') + ' · 速 +' + eqBonus(m, 'boots') + '</span></div>'
+    + '<p class="muted" style="margin:6px 2px 0">装备加成直接计入战斗的攻击/防御/速度计算（先手判定也吃速度加成），不改变面板 HP。</p></div>'
+    + slotHtml
+    + '<div class="card"><div class="row"><b>装备库</b><span class="pill cyan">' + (state.gear || []).length + ' / ' + GEAR_CAP + '</span></div></div>'
+    + invHtml);
+  document.querySelectorAll('.gear-eq').forEach((b) => {
+    b.onclick = () => {
+      const it = state.gear.find((x) => x.id === b.dataset.id);
+      if (!it) return;
+      const old = m.equip[it.slot] || null;
+      state.gear = state.gear.filter((x) => x.id !== it.id);
+      m.equip[it.slot] = it;
+      if (old) state.gear.push(old);
+      saveState(); renderHud(); renderGearSheet();
+      toast('已装备 ' + it.name + '（+' + it.val + '）'); sfx('pickup');
+    };
+  });
+  document.querySelectorAll('.gear-uneq').forEach((b) => {
+    b.onclick = () => {
+      const it = m.equip[b.dataset.slot];
+      if (!it) return;
+      if (state.gear.length >= GEAR_CAP) { toast('装备库已满，无法卸下'); return; }
+      m.equip[b.dataset.slot] = null;
+      state.gear.push(it);
+      saveState(); renderHud(); renderGearSheet();
+      toast('已卸下 ' + it.name);
+    };
+  });
+  document.querySelectorAll('.gear-sell').forEach((b) => {
+    b.onclick = () => {
+      const it = state.gear.find((x) => x.id === b.dataset.id);
+      if (!it) return;
+      state.gear = state.gear.filter((x) => x.id !== it.id);
+      state.coins += GEAR_RARITY_MAP[it.rarity].sell;
+      saveState(); renderHud(); renderGearSheet();
+      toast('卖出 ' + it.name + '，+' + GEAR_RARITY_MAP[it.rarity].sell + ' 金'); sfx('pickup');
+    };
+  });
+}
+
 function renderTeamSheet(edit = false) {
   const html = '<div class="collect-grid">' + state.collection.map((m) => {
     const sp = SPECIES_MAP[m.species];
@@ -1835,13 +1985,13 @@ function calcDamage(att, def, move) {
   const stab = att.species === move.dim || (move.type === att.dim) ? 1.25 : 1;
   const eff = (move.type === 'light' && def.dim === 'dark') || (move.type === 'dark' && def.dim === 'light') ? 1.5
     : (move.type === 'light' || move.type === 'dark') && move.type === def.dim ? 0.75 : 1;
-  const base = (move.power * (att.atk * statStage(att, 'atk')) / Math.max(1, def.def * statStage(def, 'def')) / 50) * 2.2 * 10 / 2;
+  const base = (move.power * ((att.atk + eqBonus(att, 'weapon')) * statStage(att, 'atk')) / Math.max(1, (def.def + eqBonus(def, 'armor')) * statStage(def, 'def')) / 50) * 2.2 * 10 / 2;
   const tAtt = att.trait === 'atk' ? 1.08 : 1;
   const tDef = def.trait === 'def' ? 0.92 : 1;
   const dmg = Math.max(1, Math.round((base + 5) * (0.9 + Math.random() * 0.2) * stab * eff * tAtt * tDef));
   return { dmg, eff };
 }
-const effSpd = (m) => Math.round((m && m.spd ? m.spd : 0) * (m && m.trait === 'spd' ? 1.1 : 1));
+const effSpd = (m) => Math.round(((m && m.spd ? m.spd : 0) + eqBonus(m, 'boots')) * (m && m.trait === 'spd' ? 1.1 : 1));
 
 function enterBattle(enemy, isBoss) {
   const ally = activeMon();
@@ -2406,6 +2556,18 @@ async function handleEnemyDefeated() {
   const gain = Math.round((12 + e.level * 4 + (e.isBoss ? 20 : 0)) * (a.trait === 'xp' ? 1.2 : 1));
   const coins = Math.round((6 + e.level * 2 + (e.isBoss ? 15 : 0)) * (a.trait === 'coin' ? 1.3 : 1));
   state.coins += coins; state.crystals += e.isBoss ? 5 : 0;
+  const dropRate = e.isBoss ? 1 : e.corridor ? 0.08 : 0.12;
+  if (Math.random() < dropRate) {
+    const item = rollGear(e.level + state.zoneIdx * 2, e.isBoss);
+    if (state.gear.length >= GEAR_CAP) {
+      const sell = GEAR_RARITY_MAP[item.rarity].sell;
+      state.coins += sell;
+      toast('装备库已满，「' + item.name + '」自动卖出 +' + sell + ' 金');
+    } else {
+      state.gear.push(item);
+      toast('掉落装备：「' + item.name + '」 +' + item.val + ' ' + GEAR_SLOT_MAP[item.slot].name.slice(2));
+    }
+  }
   addTrainerXp(gain);
   grantMonXp(a, gain, true);
   if (!state.caught[e.species] && e.isBoss) { /* 首领不直接捕获 */ }
@@ -2524,6 +2686,29 @@ function init() {
   startStageFx();
 
   $('#btnBag').onclick = renderBagSheet;
+  $('#btnGear').onclick = renderGearSheet;
+  $('#btnDex').onclick = renderDexSheet;
+  $('#btnGoal').onclick = renderGoalSheet;
+  $('#btnIdle').onclick = () => {
+    AudioFX.unlock();
+    if (!state.idleOn) {
+      const m = activeMon();
+      if (!m || m.hp <= 0) { toast('出战怪兽 HP 为 0，先回复再挂机'); return; }
+      state.idleOn = true; idleTimer = 0; saveState(); renderHud();
+      toast('挂机修炼开启：每 ' + IDLE_INTERVAL + ' 秒自动刷一场（经验/金币约为手动战斗的 35%，会消耗 HP）');
+    } else setIdle(false, '挂机修炼已关闭');
+    sfx('click');
+  };
+  // 挂机主循环：战斗/弹窗/切后台时自动暂停
+  setInterval(() => {
+    if (!state || !state.idleOn) return;
+    if (battleState.active) return;
+    if (!$('#modal').classList.contains('hidden')) return;
+    if ($('#story') && !$('#story').classList.contains('hidden')) return;
+    if (document.hidden) return;
+    idleTimer++;
+    if (idleTimer >= IDLE_INTERVAL) { idleTimer = 0; idleFight(); }
+  }, 1000);
   $('#btnDex').onclick = renderDexSheet;
   $('#btnGoal').onclick = renderGoalSheet;
   $('#btnReset').onclick = renderSettingsSheet;
@@ -2598,6 +2783,8 @@ if (/[?&]dev=1\b/.test(location.search)) {
     doPlayerMove, doBait, doHeal, doSwap, enemyTurn, retreatBattle,
     corridorInfo, startCorridor, corridorNextFloor, corridorEnemy, corridorEnemyDef, corridorChoose,
     claimCorridorReward, weekStr, migrateSave, SAVE_VERSION,
+    rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet,
+    idleFight, setIdle, IDLE_INTERVAL, grantMonXp, addTrainerXp,
     get audio() { return AudioFX; }, sfx,
     get gy3d() { return window.__GY3D || null; },
     getZone() { return zone(); }, newState,

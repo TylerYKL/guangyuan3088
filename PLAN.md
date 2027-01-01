@@ -104,6 +104,11 @@
 - 验收：`node --check game.js` 通过；`node tools/simulate.js 300` 与基线一致（balanced 93.3% / expert 93%，sim_core 不引用 trait/shiny）；浏览器实测：新档 starter 带 trait、强制 shiny 后编队 ✨+变色、野生遭遇日志显示天赋/异色、捕获异色 +30 金、星光猎手成就解锁、老档（v2）读入迁移 v3 每只获得天赋且进度无损；console error 0。
 - 注意：Service Worker 缓存名升到 `guangyuan3088-v10`。
 
+### 阶段 14 · 挂机修炼 + 装备系统（已完成 ✅）
+- 内容：① 挂机修炼：底部栏新增「挂机」按钮，开启后每 8 秒（`IDLE_INTERVAL`）自动模拟一场野外刷怪（`idleFight`）：经验约为手动战斗 35%（胜）/15%（负），金币 40%，同时给训练师经验；出战怪兽按胜负扣 6%/11% maxHp，HP ≤ 20% 自动停止并提示；战斗中/弹窗/剧情/切后台自动暂停（`setInterval` 守卫）。② 装备系统：怪兽可穿 3 槽位装备（weapon 攻击核心 / armor 装甲板 / boots 疾行靴），存 `m.equip`；加成在战斗读取点生效：`calcDamage` 攻/防、`effSpd`（影响先手）速度，不改面板与 maxHp。4 档稀有度：普通 ×1 卖15 / 稀有 ×1.6 40 / 史诗 ×2.4 110 / 传说 ×3.4 280；`rollGear(lv, boss)`：野生掉落 12%（首领必掉、稀有度更高、回廊怪 8%），数值 = (2+lv×0.7)×稀有度倍率；装备库上限 24 件，满自动卖出；「装备」面板：出战怪兽三槽位 + 卸下/装备/卖出，卡片显示合计加成；新成就「初装在身」（15 金币）。③ 存档：`SAVE_VERSION` 3→4，`migrateSave` v<4 补 gear/equip/idleOn，`loadState` 过滤非法装备并校验 `m.equip` 三槽。④ 底部栏改 7 列（背包/编队/装备/挂机/图鉴/任务/重置）。
+- 依据：用户 m03611「只能靠战斗关卡获取 exp……想添加挂机刷怪也可以获得。添加关卡怪兽可掉落装备，添加系统。」
+- 验收：`node --check game.js` 通过；`node tools/simulate.js 300` 与基线一致（balanced 92.3% / expert 94.3%，空装备不影响战斗数值）；浏览器实测：野怪/首领掉落 toast 与入库、装备后攻防速加成进入伤害与先手计算、挂机每 8 秒一跳给经验金币扣 HP 且低血自动停、老档（v3）读入迁移 v4 无损、7 列布局手机宽度可用；console error 0。
+- 注意：Service Worker 缓存名升到 `guangyuan3088-v11`。
 ---
 
 ## 二、建议
