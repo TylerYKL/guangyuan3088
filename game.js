@@ -1446,7 +1446,7 @@ function dailyCardHtml() {
 
 /* ---------------- 光渊回廊 · 无尽层数 + 周常目标 ----------------
    通关 B-03 后开放。每个自然周（周一 0 点起）按「周次 + 层数」哈希出一串固定的投影守卫：
-   从第 1 层起逐层挑战，层数越高投影越强；每通过一层回复全队 20% HP 并拿到回廊奖励。
+   从第 1 层起逐层挑战，层数越高投影越强；每通过一层拿到回廊奖励。
    每通过一层可选「继续深入」或「带着奖励离开」；全灭 / 撤退即结束本次挑战。
    本周最佳层数达到 5 / 10 / 15 层可在任务面板领取周常奖励（每周一次，周一刷新）。 */
 const CORRIDOR_TIERS = [
@@ -1522,15 +1522,14 @@ async function corridorFloorCleared(e) {
   if (floor > c.bestEver) c.bestEver = floor;
   const bonus = { coins: 10 + floor * 3, crystals: floor % 5 === 0 ? 3 : 0 };
   const got = grantReward(bonus);
-  // 通过一层的补给：全队回复 20% 最大 HP（倒下的不复活）
-  state.collection.forEach((m) => { if (m.hp > 0) m.hp = Math.min(m.maxHp, m.hp + Math.round(m.maxHp * 0.2)); });
+  // 回廊层间不自动回复：每场战斗结束（含继续下一层）后血条都会回满
   checkAchievements();
   saveState(); renderHud();
   const nextDef = corridorEnemyDef(floor + 1);
   const nextSp = SPECIES_MAP[nextDef.species];
   openSheet('光渊回廊 · 第 ' + floor + ' 层 通过',
     '<div class="card corridor-card"><div class="row"><b>本周最佳 第 ' + c.best + ' 层</b><span class="daily-tag">历史最深 第 ' + c.bestEver + ' 层</span></div>'
-    + '<p class="muted" style="margin:8px 0 0;line-height:1.7">回廊奖励：' + got + ' · 全队回复 20% HP</p>'
+    + '<p class="muted" style="margin:8px 0 0;line-height:1.7">回廊奖励：' + got + '</p>'
     + '<p class="muted" style="margin:6px 0 0;line-height:1.7">下一层 第 ' + (floor + 1) + ' 层：' + nextSp.name + '（Lv.' + nextDef.level + '）</p></div>'
     + '<div class="btn-row"><button class="btn primary" id="corridorNext">继续深入 · 第 ' + (floor + 1) + ' 层</button>'
     + '<button class="btn" id="corridorLeave">带着奖励离开</button></div>');
@@ -1591,7 +1590,7 @@ function corridorCardHtml() {
   return '<div class="card corridor-card"><div class="row"><b><span class="daily-ic">廊</span>光渊回廊</b><span class="daily-tag">周常 · 无尽</span></div>'
     + '<p class="muted" style="margin:8px 0 0;line-height:1.6">本周最佳 <b>第 ' + info.best + ' 层</b> · 历史最深 第 ' + info.bestEver + ' 层 · 已挑战 ' + info.runs + ' 次</p>'
     + '<div class="corridor-tiers">' + rows + '</div>'
-    + '<p class="muted" style="margin:8px 0 10px;line-height:1.6">逐层挑战：每过一层全队回复 20% HP 并拿奖励，可随时选择继续或离开；全灭 / 撤退结束本次挑战。周一 0 点刷新周常。</p>'
+    + '<p class="muted" style="margin:8px 0 10px;line-height:1.6">逐层挑战：每过一层拿奖励，可随时选择继续或离开；全灭 / 撤退结束本次挑战。周一 0 点刷新周常。</p>'
     + '<div class="btn-row"><button class="btn primary" id="corridorStart">进入回廊 · 第 1 层</button>'
     + '<button class="btn" id="corridorClaim" ' + (claimable ? '' : 'disabled') + '>' + (claimable ? '领取周常奖励' : '周常奖励') + '</button></div></div>';
 }
@@ -1843,13 +1842,13 @@ const GUIDE_TIPS = [
   { k: '束缚', t: '每只怪兽第 3 个技能是捕光网/影网，命中后敌方 2 回合无法行动——白给两回合输出或投饵。' },
   { k: '捕获', t: '先把敌人血量压到 1/3 以下，再投属性诱饵（+14 捕获率，首领无效）；失败会吃一次敌方回合，尽量在束缚回合里投。' },
   { k: '换兽', t: '战斗中可随时换兽（会吃一次敌方行动）。残血就换，别让一只硬扛到死。' },
-  { k: '全灭', t: '队伍全灭不会丢进度：全队自动回满，只扣 10 金币。首领打不过可以反复消耗。' },
+  { k: '全灭', t: '队伍全灭不会丢进度：全队自动回满，不扣金币。首领打不过可以反复消耗。' },
   { k: '能量', t: '开局只有 2 点能量，每行动一次 +1。耗 2 的大招先攒一回合再放，别空转。' },
   { k: '练级', t: '训练师升级会全队回满并送 2 诱饵 + 1 凝胶；多打野生怪升级比硬磕首领效率高。' },
   { k: '补给', t: '每区有 5 个可拾取物：光尘结晶（水晶 +2）和补给箱（诱饵 +2），进新区域先绕着捡。' },
   { k: '凝胶', t: '急救凝胶回复约 45% HP，别等到丝血才用。' },
   { k: '事件点', t: '每区有 2 个事件点（发光的 NPC 或石碑）：走近后点「探索」即可触发。NPC 对战奖励丰厚，石碑会给光尘记载与水晶。' },
-  { k: '回廊', t: '通关 B-03 后开放「光渊回廊」：无尽层数、每周一刷新。每过一层回 20% HP 并拿金币，可继续或离开；本周最佳达到 5 / 10 / 15 层可在任务面板领周常奖励。' }
+  { k: '回廊', t: '通关 B-03 后开放「光渊回廊」：无尽层数、每周一刷新。每过一层拿金币，可继续或离开；本周最佳达到 5 / 10 / 15 层可在任务面板领周常奖励。' }
 ];
 function renderGuideSheet() {
   const z = zone(), bossSp = SPECIES_MAP[z.boss.id];
@@ -2827,13 +2826,12 @@ async function handleAllyFaint() {
   } else {
     setLog('队伍全部失去战斗力……撤退到安全区回复。');
     await sleep(800);
-    state.collection.forEach((m) => { m.hp = m.maxHp; });
-    state.coins = Math.max(0, state.coins - 10);
+    healAllParty();
     saveState(); renderHud();
     endBattle();
     const cf = endCorridorRun();
-    if (cf) toast('回廊挑战结束 · 止步第 ' + cf + ' 层（金币 -10）', 2600);
-    else toast('队伍已回复，撤退成功（金币 -10）');
+    if (cf) toast('回廊挑战结束 · 止步第 ' + cf + ' 层', 2600);
+    else toast('队伍已回复，撤退成功');
     // 首次战败：自动给出「打不过怎么办」指引
     if (!state.tutorialSeen.includes('firstDefeat')) {
       state.tutorialSeen.push('firstDefeat');
@@ -2843,9 +2841,16 @@ async function handleAllyFaint() {
   }
 }
 
+// 全队回复满 HP（战斗结束/战败复活用，不扣任何资源）
+function healAllParty() {
+  state.collection.forEach((m) => { m.hp = m.maxHp; });
+}
 function endBattle() {
   battleState.active = false;
   battleState.bind = 0;
+  // 脱离或结束战斗后，全队血条恢复满（含撤退、全灭、捕获、通关等所有战斗结束路径）
+  healAllParty();
+  saveState();
   $('#battle').classList.add('hidden');
   document.getElementById('app').classList.remove('is-battle');
   closePanels();
@@ -2871,6 +2876,7 @@ function retreatBattle() {
   endBattle();
   const cf = endCorridorRun();
   if (cf) toast('已离开光渊回廊 · 止步第 ' + cf + ' 层', 2200);
+  else toast('已脱离战斗 · 全队 HP 已回满', 2200);
   retreating = false;
 }
 
