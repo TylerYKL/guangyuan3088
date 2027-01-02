@@ -1,0 +1,84 @@
+{
+  "generatedAt": "2027-01-02T14:11:24.933Z",
+  "runsPerPolicy": 30,
+  "policies": {
+    "rookie": {
+      "name": "新手：只会攻击（不捕获、不用道具）",
+      "runs": 30,
+      "cleared": 0,
+      "clearRate": 0,
+      "reachZone2Rate": 6.7,
+      "reachZone3Rate": 0,
+      "avgSteps": 250,
+      "avgBattles": 200,
+      "avgCaptures": 0,
+      "avgBossWins": 0.07,
+      "avgLosses": 196.17,
+      "avgBossTries": 192.17,
+      "bossClearRate": [
+        6.7,
+        0,
+        0
+      ],
+      "bossFirstTryRate": [
+        0,
+        0,
+        0
+      ],
+      "avgTrainerLv": 2.5,
+      "avgTeamSize": 1
+    },
+    "balanced": {
+      "name": "普通：束缚+诱饵捕获，会用凝胶",
+      "runs": 30,
+      "cleared": 30,
+      "clearRate": 100,
+      "reachZone2Rate": 100,
+      "reachZone3Rate": 100,
+      "avgSteps": 31.37,
+      "avgBattles": 24.9,
+      "avgCaptures": 16.1,
+      "avgBossWins": 3,
+      "avgLosses": 1.43,
+      "avgBossTries": 3.7,
+      "bossClearRate": [
+        100,
+        100,
+        100
+      ],
+      "bossFirstTryRate": [
+        90,
+        100,
+        96.7
+      ],
+      "avgTrainerLv": 6.73,
+      "avgTeamSize": 17.1
+    },
+    "expert": {
+      "name": "老手：低血捕获 + 克制输出 + buff",
+      "runs": 30,
+      "cleared": 30,
+      "clearRate": 100,
+      "reachZone2Rate": 100,
+      "reachZone3Rate": 100,
+      "avgSteps": 31.8,
+      "avgBattles": 25.07,
+      "avgCaptures": 16.4,
+      "avgBossWins": 3,
+      "avgLosses": 0.93,
+      "avgBossTries": 3.67,
+      "bossClearRate": [
+        100,
+        100,
+        100
+      ],
+      "bossFirstTryRate": [
+        90,
+        100,
+        100
+      ],
+      "avgTrainerLv": 6.8,
+      "avgTeamSize": 17.4
+    }
+  }
+}

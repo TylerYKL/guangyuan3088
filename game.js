@@ -2668,7 +2668,7 @@ let battleState = { active: false };
    所以「放大招」还是「攒一回合蓄力」成了真正的取舍。
    蓄力：本回合不攻击，下回合攻击技能伤害 ×CHARGE_MULT（无论命中与否都消耗）。 */
 const EP_CAP = 4;
-const EP_PER_TURN = 2;
+const EP_PER_TURN = 1;
 const CHARGE_MULT = 2;
 
 function statStage(mon, stat) {
@@ -3017,9 +3017,10 @@ async function enemyTurn() {
   const b = battleState, e = b.enemy, a = b.ally;
   if (!b.active || e.hp <= 0) return;
   if (a.hp <= 0) return;
-  if (b.round >= 5 && (b.round - 5) % 4 === 0 && !e.charged && !e.isBoss) {
+  if (b.round >= 5 && (b.round - 5) % 3 === 0 && !e.charged && !e.isBoss) {
+    if (b.bind > 0) { b.bind--; setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』被束缚，蓄力被打断！'); b3d('enemyBound'); await sleep(550); return; }
     e.charged = true;
-    setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』正在积蓄力量……下回合攻击 ×' + CHARGE_MULT + '！');
+    setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』摆出架势，正在积蓄力量……下回合攻击 ×' + CHARGE_MULT + '（可趁此机会用束缚打断，或准备防御）！');
     b3d('enemyCharge');
     sfx('bind');
     await sleep(650);
