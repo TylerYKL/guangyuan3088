@@ -2482,7 +2482,7 @@ async function enemyTurn() {
   }
   setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』使用了 ' + mv.name + '！');
   sfx('attack', mv.type);
-  b3d('enemyAttack', { type: mv.type, power: mv.power || 0, name: mv.name });
+  b3d('enemyAttack', { type: mv.type, power: mv.power || 0, name: mv.name, desc: mv.desc || '' });
   await sleep(500);
   if (mv.type === 'utility') {
     if (mv.buff) { e.stages[mv.buff.stat] = clamp(e.stages[mv.buff.stat] + mv.buff.steps, -3, 3); setLog('敌方' + (mv.buff.stat === 'atk' ? '攻击' : '防御') + '提升了！'); }
@@ -2531,7 +2531,7 @@ async function doPlayerMove(idx) {
   sfx('attack', mv.type);
   trainerReaction('strike');
   stageFx.beam();
-  b3d('allyAttack', { type: mv.type, power: mv.power || 0, name: mv.name, cost: mv.cost || 0 });
+  b3d('allyAttack', { type: mv.type, power: mv.power || 0, name: mv.name, cost: mv.cost || 0, desc: mv.desc || '' });
   await sleep(420);
 
   let skipEnemy = false;

@@ -1512,6 +1512,7 @@ function createDiorama() {
   };
   const bcam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), tpos: new THREE.Vector3(), tlook: new THREE.Vector3(), side: 0.24 };
   let camReturn = 0;
+  let skillFocus = null; // 技能特写：{ who, t } —— 期间镜头推近施法者，0.7s 后自动收回到常规机位
   const camReturnFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
   let battleGlow = null;
   const _lookTmp = new THREE.Vector3();
@@ -1779,8 +1780,8 @@ function createDiorama() {
     const eX = battle3d.enemyPos.x, eZ = battle3d.enemyPos.z;
     const aX = battle3d.allyPos.x, aZ = battle3d.allyPos.z;
     switch (kind) {
-      case 'allyAttack': pushBattleAnim('ally', 'lunge', 0.58, { dist: 1.25, hitAt: 0.72 }); fxCast('ally', opts.type || '', opts); break;
-      case 'enemyAttack': pushBattleAnim('enemy', 'lunge', 0.62, { dist: 1.15, hitAt: 0.8 }); fxCast('enemy', opts.type || '', opts); break;
+      case 'allyAttack': pushBattleAnim('ally', 'lunge', 0.58, { dist: 1.25, hitAt: 0.72 }); moveFx('ally', opts); break;
+      case 'enemyAttack': pushBattleAnim('enemy', 'lunge', 0.62, { dist: 1.15, hitAt: 0.8 }); moveFx('enemy', opts); break;
       case 'enemyHit': pushBattleAnim('enemy', 'hit', 0.42); fxImpact('enemy', opts); break;
       case 'allyHit': pushBattleAnim('ally', 'hit', 0.42); fxImpact('ally', opts); break;
       case 'bind': pushBattleAnim('enemy', 'bound', 0.9); fireRing(eX, eZ, 0x9fd3dc, false); fxSwirl(eX, eZ, 0x9fd3dc, 10); break;
@@ -1995,8 +1996,7 @@ function createDiorama() {
     const to = who === 'ally' ? battle3d.enemyPos : battle3d.allyPos;
     const dur = who === 'ally' ? 0.42 : 0.5;
     const col = type === 'light' ? 0xffe08a : type === 'dark' ? 0xb07cff : 0x9fd3dc;
-    fxCharge(who, col);
-    fxDust(who);
+    if (!(opts && opts.__charged)) { fxCharge(who, col); fxDust(who); }
     if (type === 'light') {
       fxFlash(from.x, 0.95, from.z, col, 1.1, 0.28);
       fxShot({ x0: from.x, y0: 0.95, z0: from.z, x1: to.x, y1: 1.0, z1: to.z, dur, arc: 0.5, size: 0.8, color: col, tex: fxTexStar, trail: 0.03 });
@@ -2100,6 +2100,232 @@ function createDiorama() {
     vigTimer = setTimeout(() => el.classList.remove('show'), 150);
   }
 
+  /* ---------------- 阶段 20：技能特写（镜头推近 + 招式横幅）与招式专属动画 ---------------- */
+
+  // —— 技能特写横幅：出招时弹出「招式名 + 属性 + 说明」斜切卡片 ——
+  let scTimer = 0;
+  function skillCard(name, type, desc) {
+    const el = document.getElementById('skillCard');
+    if (!el || !name) return;
+    el.querySelector('.sc-name').textContent = name;
+    const tp = el.querySelector('.sc-type');
+    tp.textContent = type === 'light' ? '光' : type === 'dark' ? '暗' : type === 'psychic' ? '念' : '变';
+    tp.className = 'sc-type ' + (type || 'utility');
+    el.querySelector('.sc-desc').textContent = desc || '';
+    el.classList.remove('show');
+    void el.offsetWidth; // 重置过渡
+    el.classList.add('show');
+    clearTimeout(scTimer);
+    el.style.setProperty('--shine', type === 'light' ? '#ffe08a' : type === 'dark' ? '#b07cff' : type === 'psychic' ? '#9fd3dc' : '#c9d8f5');
+    scTimer = setTimeout(() => el.classList.remove('show'), 950);
+  }
+
+  // —— 额外演出小件（全部基于现有粒子池，无新网格管理） ——
+  // 星辉坠雨：从目标上空垂直落下
+  function fxRain(x, z, color, n = 8) {
+    for (let i = 0; i < n; i++) {
+      fxParticle({
+        x: x + (Math.random() - 0.5) * 1.3, y: 2.3 + Math.random() * 0.6, z: z + (Math.random() - 0.5) * 1.3,
+        vx: 0, vy: -3.4 - Math.random() * 1.2, vz: 0,
+        life: 0.38 + Math.random() * 0.1, s0: 0.34, s1: 0.05, grav: 1.6, drag: 0, op: 1,
+        color, tex: Math.random() < 0.5 ? fxTexStar : fxTexGlow,
+      });
+    }
+  }
+  // 光柱坠击：目标处连续竖向闪光堆叠 + 冲天粒子
+  function fxPillar(x, z, color, n = 3) {
+    for (let i = 0; i < n; i++) fxAfter(i * 0.06, () => { fxFlash(x, 0.45 + i * 0.55, z, color, 1.6, 0.24); fxRise(x, z, color, 4, 0.35); });
+    fxBurst(x, 0.25, z, color, 10, { speed: 1.6, up: 2.6, spread: 0.5, life: 0.5 });
+  }
+  // 喷吐吐息：施法者向前连续喷出锥形粒子流
+  function fxSpray(who, to, color, n = 14) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < n; i++) {
+      fxAfter(i * 0.026, () => fxShot({
+        x0: from.x + (Math.random() - 0.5) * 0.3, y0: 0.9 + (Math.random() - 0.5) * 0.3, z0: from.z + (Math.random() - 0.5) * 0.3,
+        x1: to.x + (Math.random() - 0.5) * 0.7, y1: 1.0 + (Math.random() - 0.5) * 0.7, z1: to.z + (Math.random() - 0.5) * 0.7,
+        dur: 0.28 + Math.random() * 0.12, arc: 0.14, size: 0.45 + Math.random() * 0.3, color, tex: fxTexGlow, trail: 0.02,
+      }));
+    }
+  }
+  // 万镜齐射：粒子从目标四周同一时刻聚向目标
+  function fxMirror(to, color) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      fxShot({ x0: to.x + Math.cos(a) * 1.7, y0: 1.0 + (i % 2) * 0.55, z0: to.z + Math.sin(a) * 1.7, x1: to.x, y1: 1.0, z1: to.z, dur: 0.32, arc: 0.05, size: 0.34, color, tex: fxTexStar, trail: 0.02 });
+    }
+    fxAfter(0.34, () => fxFlash(to.x, 1.0, to.z, 0xffffff, 2.2, 0.3));
+  }
+  // 光盾穹顶：粒子从施法者脚边沿弧线升起合拢到头顶
+  function fxDome(who, color) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      fxShot({ x0: from.x + Math.cos(a) * 0.9, y0: 0.15, z0: from.z + Math.sin(a) * 0.9, x1: from.x, y1: 1.7, z1: from.z, dur: 0.4, arc: 0.2, size: 0.3, color, tex: fxTexGlow });
+    }
+    fxAfter(0.42, () => fxFlash(from.x, 1.2, from.z, color, 1.4, 0.3));
+  }
+  // 光翼展开：施法者背后左右两扇星芒扇形张开
+  function fxWings(who, color) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < 12; i++) {
+      const s = i < 6 ? -1 : 1, k = (i % 6) / 6;
+      fxShot({ x0: from.x, y0: 1.2, z0: from.z, x1: from.x + s * (0.5 + k * 1.6), y1: 1.2 + k * 0.9, z1: from.z - 0.3 - k * 0.8, dur: 0.34, arc: 0.1, size: 0.4 - k * 0.15, color, tex: fxTexStar, trail: 0.02 });
+    }
+    fxAfter(0.36, () => fxFlash(from.x, 1.15, from.z, 0xffffff, 1.6, 0.28));
+  }
+  // 暗潮环浪：多重冲击环由内向外推进
+  function fxTide(x, z, color) {
+    for (let i = 0; i < 3; i++) fxAfter(i * 0.07, () => fireRing(x, z, color, i === 2));
+    fxAfter(0.1, () => fxBurst(x, 0.25, z, color, 12, { speed: 3.2, up: 0.25, spread: 0.25, life: 0.35, size: 0.3 }));
+  }
+  // 内爆收束：四周粒子先向目标汇聚，随后原地炸开
+  function fxImplode(x, z, color) {
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2, r = 1.9 + Math.random() * 0.4;
+      const x0 = x + Math.cos(a) * r, y0 = 0.4 + Math.random() * 1.2, z0 = z + Math.sin(a) * r;
+      const d = Math.max(0.12, Math.hypot(x - x0, 0.95 - y0, z - z0));
+      fxParticle({ x: x0, y: y0, z: z0, color, vx: (x - x0) / d * 2.4, vy: (0.95 - y0) / d * 2.4, vz: (z - z0) / d * 2.4, life: 0.42, s0: 0.26, s1: 0.03, grav: 0, drag: 0, op: 0.95, tex: fxTexGlow });
+    }
+    fxAfter(0.46, () => { fxFlash(x, 0.95, z, 0xffffff, 2.4, 0.32); fxBurst(x, 0.95, z, color, 16, { speed: 3.0 }); fireRing(x, z, color, true); });
+  }
+  // 束缚网格：三横四纵光线在目标处交织成网
+  function fxNet(to, color) {
+    for (let i = 0; i < 3; i++) {
+      fxAfter(i * 0.05, () => fxShot({ x0: to.x - 1.4, y0: 0.6 + i * 0.45, z0: to.z, x1: to.x + 1.4, y1: 0.6 + i * 0.45, z1: to.z, dur: 0.18, arc: 0, size: 0.24, color, tex: fxTexGlow, trail: 0.015 }));
+    }
+    for (let i = 0; i < 4; i++) {
+      fxAfter(0.16 + i * 0.04, () => fxShot({ x0: to.x - 0.9 + i * 0.6, y0: 0.35, z0: to.z, x1: to.x - 0.9 + i * 0.6, y1: 1.6, z1: to.z, dur: 0.16, arc: 0, size: 0.2, color, tex: fxTexGlow }));
+    }
+    fxAfter(0.4, () => { fxSwirl(to.x, to.z, color, 8); fxFlash(to.x, 0.9, to.z, color, 1.2, 0.25); });
+  }
+  // 汲取反抽：目标身上的能量被反向抽回施法者
+  function fxDrainPull(who, to, color) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < 5; i++) {
+      fxAfter(0.12 + i * 0.05, () => fxShot({ x0: to.x + (Math.random() - 0.5) * 0.6, y0: 0.8 + Math.random() * 0.5, z0: to.z + (Math.random() - 0.5) * 0.6, x1: from.x, y1: 0.95, z1: from.z, dur: 0.3, arc: 0.18, size: 0.34, color, tex: fxTexGlow }));
+    }
+    fxSwirl(to.x, to.z, color, 8);
+  }
+  // 低语侵蚀：慢速弧线粒子飘向目标并化为暗雾
+  function fxWhisper(who, to, color) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    for (let i = 0; i < 5; i++) {
+      fxShot({ x0: from.x, y0: 1.0 + i * 0.08, z0: from.z, x1: to.x, y1: 1.0, z1: to.z, dur: 0.55 + i * 0.04, arc: 0.6 + i * 0.1, size: 0.3, color, tex: fxTexGlow, trail: 0.03 });
+    }
+    fxAfter(0.6, () => fxMist(to.x, to.z, 0x6a3fd0, 10));
+  }
+
+  // —— 招式类别演出（签名招式从这里组合） ——
+  function castSprinkle(f, t, c) { // 光尘：细碎光屑轻撒
+    for (let i = 0; i < 3; i++) fxShot({ x0: f.x, y0: 0.95, z0: f.z, x1: t.x + (Math.random() - 0.5) * 0.4, y1: 1.0, z1: t.z + (Math.random() - 0.5) * 0.4, dur: 0.44 + i * 0.04, arc: 0.6, size: 0.22, color: c, tex: fxTexStar });
+  }
+  function castOrb(f, t, c) { // 光球/流光：大光弹带晕环
+    fxShot({ x0: f.x, y0: 0.95, z0: f.z, x1: t.x, y1: 1.0, z1: t.z, dur: 0.4, arc: 0.45, size: 0.95, color: c, tex: fxTexStar, trail: 0.02 });
+    fxShot({ x0: f.x, y0: 0.85, z0: f.z, x1: t.x, y1: 0.9, z1: t.z, dur: 0.44, arc: 0.6, size: 0.3, color: 0xfff2c0, tex: fxTexGlow });
+    fxAfter(0.42, () => fxBurst(t.x, 1.0, t.z, c, 10, { speed: 2.2 }));
+  }
+  function castStream(f, t, c) { // 星流：同线速射六连
+    for (let i = 0; i < 6; i++) fxAfter(i * 0.045, () => fxShot({ x0: f.x, y0: 0.95, z0: f.z, x1: t.x, y1: 1.0, z1: t.z, dur: 0.26, arc: 0.3, size: 0.4, color: c, tex: fxTexStar, trail: 0.03 }));
+  }
+  function castDash(f, t, c, who) { // 冲撞：残影速线从身后掠向目标
+    fxFlash(f.x, 0.95, f.z, c, 1.5, 0.26);
+    for (let i = 0; i < 4; i++) {
+      fxShot({ x0: f.x - (t.x - f.x) * 0.5, y0: 0.6 + i * 0.15, z0: f.z - (t.z - f.z) * 0.5, x1: t.x, y1: 1.0, z1: t.z, dur: 0.22, arc: 0.05, size: 0.3, color: c, tex: fxTexGlow, trail: 0.02 });
+    }
+  }
+  function castSlash(f, t, c) { // 刃/牙/爪：三重连斩
+    fxSlash(t.x, 0.95, t.z, c);
+    fxAfter(0.12, () => fxSlash(t.x, 1.05, t.z, c));
+    fxAfter(0.22, () => fxFlash(t.x, 1.0, t.z, 0xffffff, 1.5, 0.24));
+  }
+  function castPillar(f, t, c) { // 坠日光柱：目标处光柱砸落 + 星辉坠雨
+    fxRain(t.x, t.z, c, 6);
+    fxAfter(0.18, () => fxPillar(t.x, t.z, c));
+  }
+  function castNova(f, t, c) { // 爆发/无双：施法者蓄亮后目标处能量新星
+    fxFlash(f.x, 0.95, f.z, c, 1.6, 0.3);
+    fxAfter(0.22, () => { fxFlash(t.x, 1.05, t.z, c, 2.2, 0.3); fxBurst(t.x, 1.0, t.z, c, 18, { speed: 3.2, up: 1.0 }); fireRing(t.x, t.z, c, true); });
+  }
+  function castBeam(f, t, c) { // 贯穿光束：一线横贯扫过目标
+    const dx = t.x - f.x, dz = t.z - f.z, L = Math.max(0.4, Math.hypot(dx, dz));
+    const ux = dx / L, uz = dz / L;
+    for (let i = 0; i < 10; i++) {
+      fxShot({ x0: t.x - ux * (1.6 - i * 0.28), y0: 0.95, z0: t.z - uz * (1.6 - i * 0.28), x1: t.x + ux * (i * 0.28), y1: 0.95, z1: t.z + uz * (i * 0.28), dur: 0.14, arc: 0, size: 0.26, color: 0xfff2c0, tex: fxTexGlow });
+    }
+    fxAfter(0.16, () => { fxSlash(t.x, 0.95, t.z, c); fxFlash(t.x, 1.0, t.z, c, 1.8, 0.26); });
+  }
+  function castMirror(f, t, c) { fxMirror(t, c); } // 万镜：四方镜面同时聚焦
+  function castSun(f, t, c) { // 天日光幕：目标上空悬起大日 + 金雨
+    fxFlash(t.x, 2.4, t.z, 0xfff2c0, 3.2, 0.8);
+    fxRain(t.x, t.z, 0xffe08a, 12);
+    fxAfter(0.3, () => fireRing(t.x, t.z, 0xffe08a, true));
+  }
+  function castWings(f, t, c, who) { fxWings(who, c); fxAfter(0.4, () => fxShot({ x0: f.x, y0: 1.2, z0: f.z, x1: t.x, y1: 1.0, z1: t.z, dur: 0.3, arc: 0.3, size: 0.6, color: c, tex: fxTexStar, trail: 0.02 })); }
+  function castRain(f, t, c) { fxRain(t.x, t.z, c, 12); fxAfter(0.3, () => { fxBurst(t.x, 0.35, t.z, c, 12, { speed: 2.0, up: 0.5 }); fireRing(t.x, t.z, c, false); }); }
+  function castMoon(f, t, c) { // 蚀月：暗月悬空压落 + 阴雾漫开
+    fxFlash(t.x, 2.2, t.z, 0x6a3fd0, 2.6, 0.7);
+    fxMist(t.x, t.z, 0x6a3fd0, 14);
+    fxAfter(0.35, () => fxBurst(t.x, 0.5, t.z, 0xb07cff, 12, { speed: 1.8 }));
+  }
+  function castDrain(f, t, c, who) { fxDrainPull(who, t, c); }
+  function castImplode(f, t, c) { fxImplode(t.x, t.z, c); }
+  function castTide(f, t, c) { fxTide(t.x, t.z, c); }
+  function castBreath(f, t, c, who) { fxSpray(who, t, c); fxAfter(0.4, () => fxBurst(t.x, 0.9, t.z, c, 12, { speed: 2.4, up: 0.7 })); }
+  function castNet(f, t, c) { fxNet(t, c); }
+  function castDome(f, t, c, who) { fxDome(who, c); }
+  function castBuff(f, t, c, who) { // 强化：脚下升起光柱
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    fxPillar(from.x, from.z, c, 4);
+    fxRise(from.x, from.z, c, 12, 0.5);
+    fxAfter(0.08, () => { fxFlash(from.x, 0.95, from.z, 0xffffff, 1.3, 0.28); });
+  }
+  function castWhisper(f, t, c, who) { fxWhisper(who, t, c); }
+
+  // —— 招式名 → 演出 注册表（未收录的按关键词/属性兜底） ——
+  const MOVE_FX = {
+    '光尘': castSprinkle, '圣光弹': castOrb, '流光冲击': castOrb, '星流万象': castStream, '萤火冲': castDash,
+    '光牙': castSlash, '曙光刃': castSlash, '曦光刃': castSlash, '镜锋': castSlash, '烈阳裂爪': castSlash, '暗牙': castSlash, '影爪': castSlash, '渊龙牙': castSlash,
+    '耀斑扑杀': castPillar, '炽阳焚天': castPillar, '破晓': castPillar,
+    '圣晖爆发': castNova, '暗影爆发': castNova, '湮影无双': castNova,
+    '晨昏一线': castBeam,
+    '万象镜光': castMirror, '镜界裁决': castMirror,
+    '永昼': castSun, '白昼恒明': castSun,
+    '永晓天启': castWings, '天启曙光': castWings,
+    '夜鳞': castRain, '蚀月之翼': castRain, '影蚀': castRain,
+    '月蚀降临': castMoon,
+    '暗噬': castDrain, '渊噬': castDrain, '虚噬': castDrain,
+    '终焉吞世': castImplode, '终焉噬界': castImplode, '渊夜湮灭': castImplode,
+    '终末暗潮': castTide,
+    '终夜龙息': castBreath, '永夜葬送': castBreath, '永夜神葬': castBreath, '夜蚀咆哮': castBreath,
+    '捕光网': castNet, '影网': castNet,
+    '光盾': castDome, '耀升': castBuff, '破晓宣言': castBuff,
+    '永夜低语': castWhisper,
+  };
+  const MOVE_FX_KEY = [
+    [/刃|牙|爪|裂/, castSlash], [/网/, castNet], [/息|葬|潮|啸|吐/, castBreath], [/噬|吞/, castDrain],
+    [/扑|坠|破晓|晓|昼|阳/, castPillar], [/镜/, castMirror], [/天启|翼|启/, castWings], [/爆发|无双|湮灭|焚/, castNova],
+    [/盾|守/, castDome], [/鳞|雨|落|蚀/, castRain], [/一线|束|贯/, castBeam], [/语|吟|歌/, castWhisper],
+  ];
+  function pickMoveFx(name, type) {
+    if (MOVE_FX[name]) return MOVE_FX[name];
+    for (const [re, fn] of MOVE_FX_KEY) if (re.test(name)) return fn;
+    return null;
+  }
+  // 出招统一入口：特写横幅 + 镜头推近 + 蓄力 + 专属演出（兜底按属性）
+  function moveFx(who, opts) {
+    const from = who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+    const to = who === 'ally' ? battle3d.enemyPos : battle3d.allyPos;
+    const type = opts.type || '';
+    const col = type === 'light' ? 0xffe08a : type === 'dark' ? 0xb07cff : 0x9fd3dc;
+    skillCard(opts.name, type, opts.desc || '');
+    skillFocus = { who, t: 0 };
+    fxCharge(who, col);
+    fxDust(who);
+    const fn = pickMoveFx(opts.name || '', type);
+    if (fn) fn(from, to, col, who); else fxCast(who, type, Object.assign({}, opts, { __charged: true }));
+  }
+
   // 战斗镜头：从训练师身后斜上方看向敌方；画面中上留给角色、下方留给操作区
   // 障碍顶高写在 SOLIDS 的 top 字段里（阶段 10 起）
   // 视线是否被立柱/围墙挡住（look → cam 线段）
@@ -2164,8 +2390,18 @@ function createDiorama() {
     );
   }
   function updateBattleCamera(dt) {
-    battleCamTargets();
-    const k = 1 - Math.pow(0.0015, dt);
+    if (skillFocus) {
+      // 特写机位：贴近施法者胸口高度，浅俯角近距
+      const f = skillFocus.who === 'ally' ? battle3d.allyPos : battle3d.enemyPos;
+      const az = Math.atan2(battle3d.dirX, battle3d.dirZ) + Math.PI + bcam.side * 1.7;
+      const pitch = 0.22, dist = 2.55;
+      const ly = 0.86;
+      bcam.tlook.set(f.x, ly, f.z);
+      bcam.tpos.set(f.x + Math.sin(az) * Math.cos(pitch) * dist, ly + Math.sin(pitch) * dist, f.z + Math.cos(az) * Math.cos(pitch) * dist);
+    } else {
+      battleCamTargets();
+    }
+    const k = 1 - Math.pow(skillFocus ? 0.0004 : 0.0015, dt);
     bcam.pos.lerp(bcam.tpos, k);
     bcam.look.lerp(bcam.tlook, k);
   }
@@ -2187,6 +2423,7 @@ function createDiorama() {
     }
     for (const a of battle3d.anims) a.t += dt * battleSpeedOf();
     battle3d.anims = battle3d.anims.filter((a) => a.t < a.dur || a.hold);
+    if (skillFocus) { skillFocus.t += dt * battleSpeedOf(); if (skillFocus.t > 0.7) skillFocus = null; }
 
     let eox = 0, eoz = 0, eoy = 0, erz = 0, esc = 1, espin = 0;
     let aox = 0, aoz = 0, aoy = 0, arz = 0, asc = 1, aspin = 0;
