@@ -153,6 +153,7 @@
 - 内容：① `bag_icons.js` 新增 `BAR_ICON_SHEETS` 与 `barIconSvg(id)`，8 个 64×64 SVG 线性+微光图标（背包行囊 / 补给站补给箱 / 编队三棋子 / 装备盾牌宝石 / 挂机沙漏 / 图鉴翻书 / 任务罗盘 / 重置环形箭头）；② `index.html` 底部栏 8 个 `.abtn` 各加 `<i class="abtn-ico" data-bar-ico="…">` 与 `aria-label`，文字标签与副标题保留；③ `game.js` 新增 `paintBarIcons()`（`renderHud` 首次调用时注入 SVG，一次性）；④ `styles.css` 加图标尺寸与 ≤430px 的紧凑规则（图标 26→24px、文字 11→10px、副标题 9→8px）。
 - 依据：用户 m07402「接下来，把底部的按钮都变成了icon/图」。
 - 验收（浏览器实测 390×844 / 360×640 / 1280×800，0 pageerror）：8 个按钮全部带 SVG 图标（8/8），按钮高度 65px（手机）/ 71px（桌面），底栏无横向溢出，文字与副标题不换行；3 倍截图核对 8 个图标可辨认、与暗金主题协调。
+- 修正（用户 m07443「批准」）：`.team-sheet .arena` 原先被同名的战斗旧样式 `.arena{flex:1;flex-direction:column}` 覆盖，导致手机端两侧装备栏上下堆叠；已用 `!important` 锁定横向布局（`.arena` 横排、`.arena-side` 竖列固定 92px、`.arena-mid` 弹性 1），并把窄屏擂台画布改为 `aspect-ratio:1/1` 自适应高度。实测 390/360/1280 三档左右栏均与擂台并排（390：左栏 x=13–105、中栏 113–277、右栏 285–377）。
 - 注意：Service Worker 缓存名升到 `guangyuan3088-v26`。
 ---
 ## 二、建议

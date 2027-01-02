@@ -571,9 +571,9 @@ html.low-perf #bgPhoto{display:none!important}
 @media (max-width:340px){.bag-grid{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
 
 /* ---------------- 阶段 20 · 编队擂台（3D 可旋转 + 左右装备） ---------------- */
-.team-sheet .arena{display:flex;align-items:stretch;gap:8px;margin-bottom:12px}
-.team-sheet .arena-side{display:flex;flex-direction:column;gap:8px;flex:0 0 92px;justify-content:center}
-.team-sheet .arena-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.team-sheet .arena{display:flex!important;flex-direction:row!important;align-items:stretch!important;gap:8px!important;margin-bottom:12px!important;padding:0!important;overflow:visible!important;position:static!important}
+.team-sheet .arena-side{display:flex!important;flex-direction:column!important;gap:8px;flex:0 0 92px!important;justify-content:center!important;min-width:0}
+.team-sheet .arena-mid{flex:1 1 0!important;min-width:0;display:flex!important;flex-direction:column!important;gap:6px;align-items:stretch!important}
 .team-sheet .arena-top{display:flex;align-items:center;gap:6px;justify-content:center;flex-wrap:wrap}
 .arena-name{font-size:16px;letter-spacing:.05em}
 .team-sheet .arena-stagewrap{position:relative;border-radius:14px;overflow:hidden;border:1px solid rgba(159,232,255,.22);background:
@@ -638,4 +638,9 @@ html.low-perf #bgPhoto{display:none!important}
   .abtn .abtn-ico{width:24px;height:24px;flex:0 0 24px}
   .action-bar .abtn span{font-size:10px!important;letter-spacing:.04em!important}
   .action-bar .abtn small{font-size:8px!important;letter-spacing:0!important}
+}
+
+/* 阶段 20 修正：窄屏擂台画布高度自适应，避免 132px 宽画布过高显得细长 */
+@media (max-width:430px){
+  .team-sheet .arena-canvas{height:auto;aspect-ratio:1/1;min-height:170px}
 }
