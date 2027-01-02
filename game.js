@@ -1255,6 +1255,7 @@ function renderHud() {
   $('#crystal').textContent = state.crystals;
   $('#coin').textContent = state.coins;
   $('#bagHint').textContent = '诱饵 ×' + state.baits;
+  const sh = document.getElementById('shopHint'); if (sh) sh.textContent = '金币 ' + state.coins;
   $('#dexHint').textContent = state.dex.length + '/' + SPECIES.length;
   const th = $('#teamHint'); if (th) th.textContent = state.collection.filter((m) => m.hp > 0).length + ' 只可战';
   const g = currentGoal();
@@ -1490,22 +1491,10 @@ function renderBagSheet(keepId) {
     + '<p class="muted" style="margin:6px 0 0">点击格子查看说明。战斗中的消耗品按「道具」按钮投出；经验书、训练手册可在格子里直接使用。</p></div>'
     + '<div class="bag-grid">' + cells + '</div>'
     + '<div id="bagInfo" class="bag-info hidden"></div>'
-    + '<div class="card bag-shop"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 2px">用金币购买补给，或用水晶为全队回复。</p>'
-    + '<div class="shop-grid">'
-    + shopRow('bait', '属性诱饵 ×1', 30, 'buyBait', '诱饵')
-    + shopRow('gel', '急救凝胶 ×1', 40, 'buyGel', '凝胶')
-    + shopRow('bait5', '属性诱饵 ×5', 130, 'buyBait5', '诱饵')
-    + shopRow('gel3', '急救凝胶 ×3', 110, 'buyGel3', '凝胶')
-    + shopRow('drink', '充能饮料 ×1', 25, 'buyDrink', '饮料')
-    + shopRow('manual', '训练手册', 60, 'buyManual', '手册')
-    + shopRow('book', '经验书 ×1', 150, 'buyBook', '经验书')
-    + shopRow('book', '经验书 ×3', 420, 'buyBook3', '经验书')
-    + '</div>'
     + '<div class="btn-row">'
-    + '<button class="btn" id="buyHeal" ' + (state.crystals < 10 ? 'disabled' : '') + '>全队回满 · 10水晶</button>'
+    + '<button class="btn" id="bagShopBtn">前往补给站</button>'
     + '<button class="btn" id="openAch">成就 ' + (state.achievements || []).length + '/' + ACHIEVEMENTS.length + '</button>'
-    + '</div></div>';
+    + '</div>';
   openSheet('背包', html);
 
   // 背包格子：点击切换说明条（再点收起）
@@ -1542,8 +1531,30 @@ function renderBagSheet(keepId) {
   });
   if (keepId) { const keepBtn = document.querySelector('.bag-cell[data-bag="' + keepId + '"]'); if (keepBtn) keepBtn.click(); }
 
+  $('#bagShopBtn').onclick = () => { sfx('click'); renderShopSheet(); };
   $('#openAch').onclick = renderAchievementsSheet;
-  const buy = (cost, key, n, name, kind) => {
+}
+
+/* ---------------- 弹窗：补给站（独立入口，不再混在背包里） ---------------- */
+function renderShopSheet() {
+  const html = '<div class="card shop-summary"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + ' · 水晶 ' + state.crystals + '</span></div>'
+    + '<p class="muted" style="margin:6px 0 2px">用金币购买补给，或用水晶为全队回复。买到的补给会放进背包。</p></div>'
+    + '<div class="card shop-card"><div class="shop-grid">'
+    + shopRow('bait', '属性诱饵 ×1', 30, 'buyBait', '诱饵')
+    + shopRow('gel', '急救凝胶 ×1', 40, 'buyGel', '凝胶')
+    + shopRow('bait5', '属性诱饵 ×5', 130, 'buyBait5', '诱饵')
+    + shopRow('gel3', '急救凝胶 ×3', 110, 'buyGel3', '凝胶')
+    + shopRow('drink', '充能饮料 ×1', 25, 'buyDrink', '饮料')
+    + shopRow('manual', '训练手册', 60, 'buyManual', '手册')
+    + shopRow('book', '经验书 ×1', 150, 'buyBook', '经验书')
+    + shopRow('book', '经验书 ×3', 420, 'buyBook3', '经验书')
+    + '</div></div>'
+    + '<div class="btn-row">'
+    + '<button class="btn" id="buyHeal" ' + (state.crystals < 10 ? 'disabled' : '') + '>全队回满 · 10水晶</button>'
+    + '<button class="btn" id="shopToBag">打开背包</button>'
+    + '</div>';
+  openSheet('补给站', html);
+  const buy = (cost, kind, n, name) => {
     if (state.coins < cost) return;
     state.coins -= cost;
     if (kind === 'baits') state.baits += n;
@@ -1551,17 +1562,18 @@ function renderBagSheet(keepId) {
     if (kind === 'drinks') state.drinks = (state.drinks || 0) + n;
     if (kind === 'books') state.books = (state.books || 0) + n;
     if (kind === 'manuals') state.manuals = (state.manuals || 0) + n;
-    saveState(); renderHud(); sfx('buy'); toast('购买' + name + ' ×' + n); renderBagSheet();
+    saveState(); renderHud(); sfx('buy'); toast('购买' + name + ' ×' + n); renderShopSheet();
   };
-  $('#buyBait').onclick = () => buy(30, 'baits', 1, '属性诱饵', 'baits');
-  $('#buyGel').onclick = () => buy(40, 'potions', 1, '急救凝胶', 'potions');
-  $('#buyBait5').onclick = () => buy(130, 'baits', 5, '属性诱饵', 'baits');
-  $('#buyGel3').onclick = () => buy(110, 'potions', 3, '急救凝胶', 'potions');
-  $('#buyDrink').onclick = () => buy(25, 'drinks', 1, '充能饮料', 'drinks');
-  $('#buyManual').onclick = () => buy(60, 'manuals', 1, '训练手册', 'manuals');
-  $('#buyBook').onclick = () => buy(150, 'books', 1, '经验书', 'books');
-  $('#buyBook3').onclick = () => buy(420, 'books', 3, '经验书', 'books');
-  $('#buyHeal').onclick = () => { if (state.crystals < 10) return; state.crystals -= 10; state.collection.forEach((m) => { m.hp = m.maxHp; }); saveState(); renderHud(); sfx('heal'); toast('全队已回满 HP'); renderBagSheet(); };
+  $('#buyBait').onclick = () => buy(30, 'baits', 1, '属性诱饵');
+  $('#buyGel').onclick = () => buy(40, 'potions', 1, '急救凝胶');
+  $('#buyBait5').onclick = () => buy(130, 'baits', 5, '属性诱饵');
+  $('#buyGel3').onclick = () => buy(110, 'potions', 3, '急救凝胶');
+  $('#buyDrink').onclick = () => buy(25, 'drinks', 1, '充能饮料');
+  $('#buyManual').onclick = () => buy(60, 'manuals', 1, '训练手册');
+  $('#buyBook').onclick = () => buy(150, 'books', 1, '经验书');
+  $('#buyBook3').onclick = () => buy(420, 'books', 3, '经验书');
+  $('#buyHeal').onclick = () => { if (state.crystals < 10) return; state.crystals -= 10; state.collection.forEach((m) => { m.hp = m.maxHp; }); saveState(); renderHud(); sfx('heal'); toast('全队已回满 HP'); renderShopSheet(); };
+  $('#shopToBag').onclick = () => { sfx('click'); renderBagSheet(); };
 }
 
 function shopRow(icon, label, price, id, name) {
@@ -3239,6 +3251,7 @@ function init() {
   startStageFx();
 
   $('#btnBag').onclick = renderBagSheet;
+  $('#btnShop').onclick = renderShopSheet;
   $('#btnGear').onclick = renderGearSheet;
   $('#btnDex').onclick = renderDexSheet;
   $('#btnGoal').onclick = renderGoalSheet;
@@ -3353,7 +3366,7 @@ if (/[?&]dev=1\b/.test(location.search)) {
     rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet,
   idleFight, setIdle, IDLE_INTERVAL, grantMonXp, addTrainerXp,
     saveCheckpoint, restoreCheckpoint, checkpointInfo, clearCheckpoint, armCheckpoint, buildCheckpoint,
-    parseSaveText, importSaveText, exportSaveText, applyLowPerfSetting, showFirstBattleGuide, showDefeatGuide, showStory, STORY_INTRO, STORY_Z2, STORY_END, STORY_B4,
+    parseSaveText, importSaveText, exportSaveText, applyLowPerfSetting, renderShopSheet, renderBagSheet, showFirstBattleGuide, showDefeatGuide, showStory, STORY_INTRO, STORY_Z2, STORY_END, STORY_B4,
     get checkpointArmed() { return checkpointArmed; },
     get audio() { return AudioFX; }, sfx,
     get gy3d() { return window.__GY3D || null; },

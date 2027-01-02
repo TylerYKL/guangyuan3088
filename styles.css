@@ -51,7 +51,7 @@ html.stage3d-on #bgPhoto.show{opacity:1}
 .story{position:absolute;left:16px;right:16px;bottom:calc(96px + var(--safe-b));background:var(--glass);border:1px solid var(--line);border-radius:16px;padding:16px 18px;font-size:14px;line-height:1.65;z-index:6;backdrop-filter:blur(10px);animation:rise .25s ease}
 .story .story-title{font-size:11px;letter-spacing:.16em;color:var(--cyan);margin-bottom:6px;text-transform:uppercase}
 .story button{margin-top:12px;width:100%;background:linear-gradient(135deg,rgba(80,120,255,.25),rgba(120,80,255,.25));border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px;font-weight:600}
-.action-bar{position:absolute;left:12px;right:12px;bottom:calc(12px + var(--safe-b));display:grid;grid-template-columns:repeat(7,1fr);gap:6px;z-index:5}
+.action-bar{position:absolute;left:12px;right:12px;bottom:calc(12px + var(--safe-b));display:grid;grid-template-columns:repeat(8,1fr);gap:6px;z-index:5}
 .abtn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 4px;border:none;border-radius:14px;background:rgba(13,22,42,.86);border:1px solid var(--line);font-size:13px;font-weight:600;backdrop-filter:blur(10px)}
 .abtn small{font-size:10px;color:var(--muted);font-weight:500}
 .abtn.primary{background:linear-gradient(135deg,rgba(80,120,255,.35),rgba(120,80,255,.35));border-color:rgba(140,170,255,.45)}
@@ -383,6 +383,7 @@ body,#app,.hud,.action-bar,.battle,.sheet,.ending{font-family:"Songti SC","STSon
 .btl-control{flex:none}
 @media (max-height:620px){.enemy-side .sprite-wrap,.ally-side .sprite-wrap{max-width:140px!important}}
 @media (max-width:640px){.action-bar{gap:4px!important;}.abtn span{letter-spacing:.12em!important;}}
+@media (max-width:430px){.action-bar{gap:3px!important;}.abtn{padding:10px 2px!important;}.abtn span{font-size:12px!important;letter-spacing:.06em!important;}.abtn small{font-size:9px!important;letter-spacing:.02em!important;}}
 
 /* 可收集物提示：靠近发光物件时在底部中央显示 */
 #stage3d .stage3d-pickup{position:absolute;left:50%;bottom:calc(178px + var(--safe-b));transform:translateX(-50%) translateY(6px);padding:6px 16px;font-size:13px;letter-spacing:.12em;color:#f2e3bc;background:rgba(16,12,8,.72);border:1px solid rgba(201,164,92,.7);clip-path:polygon(8px 0,calc(100% - 8px) 0,100% 50%,calc(100% - 8px) 100%,8px 100%,0 50%);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:5;white-space:nowrap;text-shadow:0 1px 2px #000}
