@@ -1,10 +1,11 @@
 // 光渊纪元 3088 · Service Worker（离线缓存 / PWA）
 // 首次打开时把游戏所需的全部本地文件写入缓存；之后断网也能打开并继续游玩。
-const CACHE = 'guangyuan3088-v22';
+const CACHE = 'guangyuan3088-v23';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './bag_icons.js',
   './game.js',
   './diorama3d.js',
   './assets/bg-b01.jpg',

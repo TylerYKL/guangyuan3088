@@ -225,6 +225,8 @@ function migrateSave(s) {
     s.v = 5;
   }
   if (typeof s.drinks !== 'number') s.drinks = 0;
+  if (typeof s.books !== 'number') s.books = 0;
+  if (typeof s.manuals !== 'number') s.manuals = 0;
   if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
   if (typeof s.autoCheckpoint !== 'boolean') s.autoCheckpoint = true;
   if (typeof s.checkpoint !== 'object' || s.checkpoint === null) s.checkpoint = null;
@@ -343,7 +345,7 @@ function newState() {
     audio: { sound: true, sfxVol: 0.6, musicVol: 0.22 },
     trainerLv: 1, xp: 0, xpToNext: 24,
     crystals: 0, coins: 0,
-    baits: 3, potions: 2, drinks: 1,
+    baits: 3, potions: 2, drinks: 1, books: 0, manuals: 0,
     zoneIdx: 0, explored: 0,
     collection: [starter], activeUid: starter.uid,
     seen: {}, caught: {}, dex: [starter.species],
@@ -437,6 +439,7 @@ function loadState() {
     s.v = SAVE_VERSION;
     s.zoneIdx = clamp(s.zoneIdx | 0, 0, ZONES.length - 1);
     s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0); s.drinks = Math.max(0, s.drinks | 0);
+    s.books = Math.max(0, s.books | 0); s.manuals = Math.max(0, s.manuals | 0);
     if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
     if (typeof s.autoCheckpoint !== 'boolean') s.autoCheckpoint = true;
     if (typeof s.lowPerf !== 'boolean') s.lowPerf = false;
@@ -1457,59 +1460,117 @@ function closeSheet() {
 }
 
 /* ---------------- 弹窗：背包 / 补给站 ---------------- */
-function renderBagSheet() {
-  const html = '<div class="card"><div class="row"><b>属性诱饵</b><span class="pill cyan">×' + state.baits + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 0">战斗中投掷，可提高捕获概率。敌人 HP 越低、被束缚时效果越好。</p></div>'
-    + '<div class="card"><div class="row"><b>急救凝胶</b><span class="pill cyan">×' + state.potions + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 0">战斗中回复出战怪兽约 45% HP。</p></div>'
-    + '<div class="card"><div class="row"><b>充能饮料</b><span class="pill cyan">×' + (state.drinks || 0) + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 0">战斗中回复 2 点能量，大招立刻又能放。</p></div>'
-    + '<div class="card"><div class="row"><b>经验书</b><span class="pill cyan">商店有售</span></div>'
-    + '<p class="muted" style="margin:6px 0 0">使用后立刻给出战怪兽 +80 经验（150 金一本，420 金三本），所需经验见出战面板经验条。</p></div>'
-    + '<div class="card"><div class="row"><b>光之水晶</b><span class="pill light">×' + state.crystals + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 0">地图上靠近发光物件会自动拾取：✦ 光尘结晶 +2 水晶，◈ 补给箱 +2 诱饵（每个区域 5 处，拾取后消失）。</p></div>'
-    + '<div class="card"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + ' · 水晶 ' + state.crystals + '</span></div>'
-    + '<p class="muted" style="margin:6px 0 8px">用金币购买补给，或用水晶为全队回复。</p>'
+
+function bagItemTone(id) {
+  const it = BAG_ITEMS.find((x) => x.id === id) || BAG_ITEMS[0];
+  return 'bag-tone-' + (it.icon.startsWith('bait') ? 'bait' : it.icon);
+}
+
+function bagCellCount(it) {
+  if (it.id === 'bait') return state.baits;
+  if (it.id === 'gel') return state.potions;
+  if (it.id === 'drink') return state.drinks || 0;
+  if (it.id === 'book') return state.books || 0;
+  if (it.id === 'manual') return state.manuals || 0;
+  if (it.id === 'crystal') return state.crystals;
+  return state.coins;
+}
+
+function renderBagSheet(keepId) {
+  const cells = BAG_ITEMS.map((it) => {
+    const n = bagCellCount(it);
+    const off = n <= 0;
+    return '<button class="bag-cell' + (off ? ' off' : '') + '" data-bag="' + it.id + '" aria-label="' + it.name + '">'
+      + '<span class="bag-ico">' + bagIconSvg(it.icon) + '</span>'
+      + '<span class="bag-name">' + it.name + '</span>'
+      + (it.badge === 'light' ? '<span class="pill light bag-count">×' + n + '</span>' : '<span class="pill cyan bag-count">×' + n + '</span>')
+      + '</button>';
+  }).join('');
+  const html = '<div class="card bag-summary"><div class="row"><b>行囊</b><span class="muted">金币 ' + state.coins + ' · 水晶 ' + state.crystals + '</span></div>'
+    + '<p class="muted" style="margin:6px 0 0">点击格子查看说明。战斗中的消耗品按「道具」按钮投出；经验书、训练手册可在格子里直接使用。</p></div>'
+    + '<div class="bag-grid">' + cells + '</div>'
+    + '<div id="bagInfo" class="bag-info hidden"></div>'
+    + '<div class="card bag-shop"><div class="row"><b>补给站</b><span class="pill light">金币 ' + state.coins + '</span></div>'
+    + '<p class="muted" style="margin:6px 0 2px">用金币购买补给，或用水晶为全队回复。</p>'
+    + '<div class="shop-grid">'
+    + shopRow('bait', '属性诱饵 ×1', 30, 'buyBait', '诱饵')
+    + shopRow('gel', '急救凝胶 ×1', 40, 'buyGel', '凝胶')
+    + shopRow('bait5', '属性诱饵 ×5', 130, 'buyBait5', '诱饵')
+    + shopRow('gel3', '急救凝胶 ×3', 110, 'buyGel3', '凝胶')
+    + shopRow('drink', '充能饮料 ×1', 25, 'buyDrink', '饮料')
+    + shopRow('manual', '训练手册', 60, 'buyManual', '手册')
+    + shopRow('book', '经验书 ×1', 150, 'buyBook', '经验书')
+    + shopRow('book', '经验书 ×3', 420, 'buyBook3', '经验书')
+    + '</div>'
     + '<div class="btn-row">'
-    + '<button class="btn primary" id="buyBait" ' + (state.coins < 30 ? 'disabled' : '') + '>买诱饵 ×1 · 30金</button>'
-    + '<button class="btn primary" id="buyGel" ' + (state.coins < 40 ? 'disabled' : '') + '>买凝胶 ×1 · 40金</button>'
-    + '<button class="btn primary" id="buyBait5" ' + (state.coins < 130 ? 'disabled' : '') + '>买诱饵 ×5 · 130金</button>'
-    + '<button class="btn primary" id="buyGel3" ' + (state.coins < 110 ? 'disabled' : '') + '>买凝胶 ×3 · 110金</button>'
-    + '<button class="btn primary" id="buyDrink" ' + (state.coins < 25 ? 'disabled' : '') + '>买充能饮料 ×1 · 25金</button>'
-    + '<button class="btn primary" id="buyManual" ' + (state.coins < 60 ? 'disabled' : '') + '>训练手册 · 60金</button>'
-    + '<button class="btn primary" id="buyBook" ' + (state.coins < 150 ? 'disabled' : '') + '>经验书 · 150金</button>'
-    + '<button class="btn primary" id="buyBook3" ' + (state.coins < 420 ? 'disabled' : '') + '>经验书 ×3 · 420金</button>'
     + '<button class="btn" id="buyHeal" ' + (state.crystals < 10 ? 'disabled' : '') + '>全队回满 · 10水晶</button>'
     + '<button class="btn" id="openAch">成就 ' + (state.achievements || []).length + '/' + ACHIEVEMENTS.length + '</button>'
     + '</div></div>';
   openSheet('背包', html);
+
+  // 背包格子：点击切换说明条（再点收起）
+  const info = document.getElementById('bagInfo');
+  document.querySelectorAll('.bag-cell').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.bag;
+      const it = BAG_ITEMS.find((x) => x.id === id);
+      if (!it) return;
+      sfx('click');
+      const already = !info.classList.contains('hidden') && info.dataset.id === id;
+      document.querySelectorAll('.bag-cell').forEach((b) => b.classList.toggle('sel', b === btn && !already));
+      if (already) { info.classList.add('hidden'); return; }
+      info.dataset.id = id;
+      const n = bagCellCount(it);
+      let actions = '';
+      if (it.act === 'useBook' && n > 0) actions += '<button class="btn primary" id="bagUse">使用 ×1</button>';
+      if (it.act === 'useManual' && n > 0) actions += '<button class="btn primary" id="bagUse">使用 ×1</button>';
+      if (it.act === 'battle') actions += '<span class="muted bag-usehint">战斗中在「道具」里使用</span>';
+      info.innerHTML = '<div class="bag-info-ico">' + bagIconSvg(it.icon) + '</div>'
+        + '<div class="bag-info-txt"><b>' + it.name + '</b><span class="pill ' + (it.badge === 'light' ? 'light' : 'cyan') + '">×' + n + '</span>'
+        + '<p class="muted">' + it.desc + '</p>'
+        + (actions ? '<div class="btn-row">' + actions + '</div>' : '')
+        + '</div>';
+      info.classList.remove('hidden');
+      const use = document.getElementById('bagUse');
+      if (use) use.onclick = () => {
+        const m = activeMon();
+        if (it.act === 'useBook') { state.books = (state.books || 0) - 1; grantMonXp(m, 80, false); toast(monName(m) + ' 获得 80 经验'); }
+        if (it.act === 'useManual') { state.manuals = (state.manuals || 0) - 1; grantMonXp(m, 20, false); toast(monName(m) + ' 获得 20 经验'); }
+        saveState(); renderHud(); sfx('buy'); renderBagSheet(id);
+      };
+    };
+  });
+  if (keepId) { const keepBtn = document.querySelector('.bag-cell[data-bag="' + keepId + '"]'); if (keepBtn) keepBtn.click(); }
+
   $('#openAch').onclick = renderAchievementsSheet;
-  $('#buyBait').onclick = () => { if (state.coins < 30) return; state.coins -= 30; state.baits += 1; saveState(); renderHud(); sfx('buy'); toast('购买属性诱饵 ×1'); renderBagSheet(); };
-  $('#buyGel').onclick = () => { if (state.coins < 40) return; state.coins -= 40; state.potions += 1; saveState(); renderHud(); sfx('buy'); toast('购买急救凝胶 ×1'); renderBagSheet(); };
-  $('#buyBait5').onclick = () => { if (state.coins < 130) return; state.coins -= 130; state.baits += 5; saveState(); renderHud(); sfx('buy'); toast('购买属性诱饵 ×5'); renderBagSheet(); };
-  $('#buyGel3').onclick = () => { if (state.coins < 110) return; state.coins -= 110; state.potions += 3; saveState(); renderHud(); sfx('buy'); toast('购买急救凝胶 ×3'); renderBagSheet(); };
-  $('#buyDrink').onclick = () => { if (state.coins < 25) return; state.coins -= 25; state.drinks = (state.drinks || 0) + 1; saveState(); renderHud(); sfx('buy'); toast('购买充能饮料 ×1'); renderBagSheet(); };
-  $('#buyManual').onclick = () => {
-    if (state.coins < 60) return;
-    const m = activeMon();
-    state.coins -= 60;
-    grantMonXp(m, 20, false);
-    saveState(); renderHud();
-    toast(monName(m) + ' 获得 20 经验');
-    renderBagSheet();
+  const buy = (cost, key, n, name, kind) => {
+    if (state.coins < cost) return;
+    state.coins -= cost;
+    if (kind === 'baits') state.baits += n;
+    if (kind === 'potions') state.potions += n;
+    if (kind === 'drinks') state.drinks = (state.drinks || 0) + n;
+    if (kind === 'books') state.books = (state.books || 0) + n;
+    if (kind === 'manuals') state.manuals = (state.manuals || 0) + n;
+    saveState(); renderHud(); sfx('buy'); toast('购买' + name + ' ×' + n); renderBagSheet();
   };
-  const useBook = (n, price) => {
-    if (state.coins < price) return;
-    const m = activeMon();
-    state.coins -= price;
-    grantMonXp(m, 80 * n, false);
-    saveState(); renderHud();
-    toast(monName(m) + ' 获得 ' + (80 * n) + ' 经验');
-    renderBagSheet();
-  };
-  $('#buyBook').onclick = () => useBook(1, 150);
-  $('#buyBook3').onclick = () => useBook(3, 420);
+  $('#buyBait').onclick = () => buy(30, 'baits', 1, '属性诱饵', 'baits');
+  $('#buyGel').onclick = () => buy(40, 'potions', 1, '急救凝胶', 'potions');
+  $('#buyBait5').onclick = () => buy(130, 'baits', 5, '属性诱饵', 'baits');
+  $('#buyGel3').onclick = () => buy(110, 'potions', 3, '急救凝胶', 'potions');
+  $('#buyDrink').onclick = () => buy(25, 'drinks', 1, '充能饮料', 'drinks');
+  $('#buyManual').onclick = () => buy(60, 'manuals', 1, '训练手册', 'manuals');
+  $('#buyBook').onclick = () => buy(150, 'books', 1, '经验书', 'books');
+  $('#buyBook3').onclick = () => buy(420, 'books', 3, '经验书', 'books');
   $('#buyHeal').onclick = () => { if (state.crystals < 10) return; state.crystals -= 10; state.collection.forEach((m) => { m.hp = m.maxHp; }); saveState(); renderHud(); sfx('heal'); toast('全队已回满 HP'); renderBagSheet(); };
+}
+
+function shopRow(icon, label, price, id, name) {
+  const off = state.coins < price;
+  return '<button class="shop-row' + (off ? ' off' : '') + '" id="' + id + '"' + (off ? ' disabled' : '') + '>'
+    + '<span class="shop-ico">' + bagIconSvg(icon) + '</span>'
+    + '<span class="shop-name">' + label + '</span>'
+    + '<span class="shop-price">' + price + ' 金</span>'
+    + '</button>';
 }
 
 /* ---------------- 弹窗：任务 / 编队 / 图鉴 / 设置 ---------------- */

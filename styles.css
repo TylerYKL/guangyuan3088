@@ -541,3 +541,30 @@ html.low-perf #bgPhoto{display:none!important}
 
 /* 剧情卡显示时隐藏右下角「手册」，避免和剧情按钮叠在一起 */
 #app.is-story .hud-guide{display:none!important}
+
+/* ===== 背包格子版（阶段 18）===== */
+.bag-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:9px;margin:4px 0 10px}
+.bag-cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px 8px;border:1px solid var(--g-line,#c9a45c);background:linear-gradient(180deg,rgba(24,19,30,.94),rgba(12,10,16,.94));cursor:pointer;text-align:center;min-height:104px}
+.bag-cell .bag-ico{width:46px;height:46px;display:block}
+.bag-cell .bag-ico svg{width:100%;height:100%;display:block;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+.bag-cell .bag-name{font-size:11px;color:var(--g-ink,#e9e4d6);letter-spacing:.04em;line-height:1.25}
+.bag-cell .bag-count{margin-top:1px;padding:1px 7px;font-size:10px;letter-spacing:.04em}
+.bag-cell.sel{border-color:var(--g-gold2,#e3c47f);box-shadow:0 0 0 1px rgba(227,196,127,.5),0 0 16px rgba(201,164,92,.25)}
+.bag-cell.off{opacity:.42}
+.bag-info{display:flex;gap:12px;align-items:flex-start;padding:12px;margin-bottom:10px;border:1px solid rgba(201,164,92,.5);background:rgba(18,14,22,.9);animation:rise .18s ease}
+.bag-info-ico{width:56px;height:56px;flex:0 0 56px}
+.bag-info-ico svg{width:100%;height:100%;display:block}
+.bag-info-txt b{color:var(--g-ink,#e9e4d6);letter-spacing:.08em}
+.bag-info-txt .pill{margin-left:6px}
+.bag-info-txt p{margin:6px 0 0;line-height:1.5}
+.bag-info-txt .btn-row{margin-top:8px}
+.bag-usehint{font-size:11px;line-height:1.4;display:inline-block;margin-top:6px}
+.shop-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-top:8px}
+.shop-row{display:flex;align-items:center;gap:7px;padding:7px 8px;border:1px solid rgba(201,164,92,.42);background:linear-gradient(#16121c,#0c0a10 62%);cursor:pointer;text-align:left}
+.shop-row:active{transform:scale(.98)}
+.shop-row.off{opacity:.38}
+.shop-row .shop-ico{width:26px;height:26px;flex:0 0 26px}
+.shop-row .shop-ico svg{width:100%;height:100%;display:block}
+.shop-row .shop-name{font-size:11px;color:var(--g-ink,#e9e4d6);flex:1;line-height:1.3}
+.shop-row .shop-price{font-size:10px;color:var(--g-gold2,#e3c47f);white-space:nowrap}
+@media (max-width:340px){.bag-grid{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
