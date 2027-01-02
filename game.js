@@ -1245,6 +1245,18 @@ function showStory(story) {
 }
 
 /* ---------------- HUD / 主界面 ---------------- */
+// 底部栏图标：一次性把 SVG 填进各按钮的 .abtn-ico（图标表在 bag_icons.js）
+let barIconsPainted = false;
+function paintBarIcons() {
+  if (barIconsPainted) return;
+  if (typeof barIconSvg !== 'function') return;
+  let n = 0;
+  document.querySelectorAll('.action-bar .abtn-ico[data-bar-ico]').forEach((el) => {
+    el.innerHTML = barIconSvg(el.dataset.barIco); n++;
+  });
+  if (n) barIconsPainted = true;
+}
+
 function renderHud() {
   const z = zone();
   if (window.__GY3D && window.__GY3D.syncZone) window.__GY3D.syncZone(state.zoneIdx | 0);
@@ -1254,6 +1266,7 @@ function renderHud() {
   $('#trainerLv').textContent = state.trainerLv;
   $('#crystal').textContent = state.crystals;
   $('#coin').textContent = state.coins;
+  paintBarIcons();
   $('#bagHint').textContent = '诱饵 ×' + state.baits;
   const sh = document.getElementById('shopHint'); if (sh) sh.textContent = '金币 ' + state.coins;
   $('#dexHint').textContent = state.dex.length + '/' + SPECIES.length;
