@@ -1473,10 +1473,20 @@ function createDiorama() {
   if (!host) return null;
   if (host.dataset.mounted) return null;
 
+  // 画质分级（阶段 17）：low = 低端机自动降级（1.15 倍像素比、关阴影、半帧渲染）；mid = 像素比上限 2 倍。
+  // 可由 window.__GY3D.setQuality('low') 手动切换，或由 game.js 设置面板写入 state.lowPerf 后调用。
+  const QUALITY = { high: { dpr: 2, shadow: true, frameMs: 0 }, low: { dpr: 1.15, shadow: false, frameMs: 33 } };
+  // 初始画质：优先跟游戏存档的 state.lowPerf（init 里已按低端机自动判定过），否则自动探测
+  let quality = 'high';
+  try {
+    const gs = (typeof window !== 'undefined' && window.__GY && window.__GY.state) || null;
+    if (gs && gs.lowPerf === true) quality = 'low';
+    else if (!gs && ((isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2) || (isFinite(navigator.hardwareConcurrency) && navigator.hardwareConcurrency <= 2))) quality = 'low';
+  } catch (e) { /* keep high */ }
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.setPixelRatio(QUALITY[quality].dpr);
   renderer.setSize(host.clientWidth, host.clientHeight, false);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = QUALITY[quality].shadow;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2985,9 +2995,26 @@ function createDiorama() {
     applyCamera();
   }
 
+  let lastRenderAt = 0, lastFrameAt = 0, framesOk = 0, slowFrames = 0;
+  const frameStats = { frames: 0, slow: 0, avgMs: 0, _sum: 0, _n: 0 };
   function tick() {
     raf = requestAnimationFrame(tick);
     if (document.hidden) return;
+    const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const q = QUALITY[quality];
+    if (q.frameMs && lastRenderAt && nowMs - lastRenderAt < q.frameMs - 1) return;
+    // 帧耗时统计：连续 90 帧里有 ≥45 帧超过 34ms（≈<29fps）则自动降到 low 档（只降一次）
+    if (lastFrameAt) {
+      const d = nowMs - lastFrameAt;
+      frameStats._sum += d; frameStats._n++; frameStats.frames++;
+      if (d > 34) frameStats.slow++;
+      if (frameStats._n >= 90) {
+        frameStats.avgMs = frameStats._sum / frameStats._n; frameStats._sum = 0; frameStats._n = 0;
+        if (quality === 'high' && (frameStats.slow >= 45 || frameStats.avgMs > 34)) { setQuality('low', true); try { const gs = window.__GY && window.__GY.state; if (gs) { gs.lowPerf = true; try { localStorage.setItem('guangyuan3088_v1', JSON.stringify(gs)); } catch (e) {} } } catch (e) {} }
+        frameStats.slow = 0;
+      }
+    }
+    lastFrameAt = nowMs; lastRenderAt = nowMs;
     const dt = Math.min(0.05, clock.getDelta());
     elapsed += dt;
     if (camReturn > 0) camReturn = Math.max(0, camReturn - dt / 0.55);
@@ -3342,6 +3369,18 @@ function createDiorama() {
   function resize() {
     fitCamera();
   }
+  function setQuality(q, auto) {
+    if (!QUALITY[q]) return quality;
+    quality = q;
+    const cfg = QUALITY[q];
+    renderer.setPixelRatio(cfg.dpr);
+    renderer.shadowMap.enabled = cfg.shadow;
+    renderer.shadowMap.needsUpdate = true;
+    scene.traverse((o) => { if (o.isMesh) { if (o.material && o.material.needsUpdate !== undefined) o.material.needsUpdate = true; } });
+    if (renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate !== undefined) renderer.shadowMap.needsUpdate = true;
+    if (auto) console.info('[diorama3d] 自动降级为低画质（帧率不足）');
+    return quality;
+  }
   window.addEventListener('resize', resize);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
 
@@ -3461,6 +3500,10 @@ function createDiorama() {
     fireBeam, fireRing, pulseZoneFlash,
     get zoneKey() { return zoneKey; },
     get tris() { return renderer.info.render.triangles; },
+    get quality() { return quality; },
+    get lowPerf() { return quality === 'low'; },
+    setQuality,
+    frameStats,
     get calls() { return renderer.info.render.calls; },
     cameraPos() { return { x: camera.position.x, y: camera.position.y, z: camera.position.z }; },
     playerPos() { return { x: player.x, z: player.z, yaw: player.yaw }; },
@@ -3636,7 +3679,14 @@ if (diorama) {
       const now = performance.now();
       const dt = Math.min(0.05, (now - lt) / 1000);
       lt = now;
-      try { mist.update(dt); } catch (e) { /* 忽略单帧异常 */ }
+      try {
+        if (diorama && diorama.lowPerf) {
+          if (!diorama._mistThrottle || now - (diorama._mistThrottle || 0) > 66) {
+            diorama._mistThrottle = now;
+            mist.update(dt * 2);
+          }
+        } else mist.update(dt);
+      } catch (e) { /* 忽略单帧异常 */ }
       requestAnimationFrame(pump);
     }
     requestAnimationFrame(pump);

@@ -357,6 +357,7 @@ function newState() {
     autoBattle: false,
     idleOn: false,
     autoCheckpoint: true,
+    lowPerf: false,
     checkpoint: null,
     checkpoints: 0
   };
@@ -369,9 +370,22 @@ function isMon(o) {
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    let raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
-    const s = JSON.parse(raw);
+    let s;
+    try { s = JSON.parse(raw); if (!Array.isArray(s.collection) || !s.collection.every(isMon) || !s.collection.length) throw new Error('bad save'); }
+    catch (e1) {
+      // 坏档兜底：主存档损坏时尝试读取上次正常保存份；都不行就返回 null（新档），并把坏档原样留作 .corrupt
+      try {
+        const bak = localStorage.getItem(SAVE_KEY + '_bak');
+        if (bak) {
+          const ok = JSON.parse(bak);
+          if (ok && Array.isArray(ok.collection) && ok.collection.length && ok.collection.every(isMon)) { s = ok; window.__GY_SAVE_RECOVERED = true; }
+        }
+        if (!s) { try { localStorage.setItem(SAVE_KEY + '_corrupt', raw); } catch (e2) {} }
+      } catch (e3) {}
+      if (!s) return null;
+    }
     if (!migrateSave(s)) return null;
     if (!Array.isArray(s.collection) || !s.collection.every(isMon)) return null;
     if (!s.collection.length) return null;
@@ -425,6 +439,7 @@ function loadState() {
     s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0); s.drinks = Math.max(0, s.drinks | 0);
     if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
     if (typeof s.autoCheckpoint !== 'boolean') s.autoCheckpoint = true;
+    if (typeof s.lowPerf !== 'boolean') s.lowPerf = false;
     if (![1, 2, 3].includes(s.battleSpeed)) s.battleSpeed = 1;
     s.coins = Math.max(0, s.coins | 0); s.crystals = Math.max(0, s.crystals | 0);
     s.trainerLv = Math.max(1, s.trainerLv | 0); s.xp = Math.max(0, s.xp | 0);
@@ -440,7 +455,40 @@ function loadState() {
 }
 
 function saveState() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  const body = JSON.stringify(state);
+  try { localStorage.setItem(SAVE_KEY, body); } catch (e) { /* ignore */ }
+  // 上次正常保存份：读完备份就别再写，免得把仅存的好档覆盖掉
+  if (!window.__GY_SAVE_RECOVERED) { try { localStorage.setItem(SAVE_KEY + '_bak', body); } catch (e) { /* ignore */ } }
+  else window.__GY_SAVE_RECOVERED = false;
+}
+
+/* ---------------- 存档导入（阶段 17） ----------------
+   parseSaveText(text) 解析并校验存档码 → 归一化对象或 null；不写盘。
+   importSaveText(text) 兼容旧/新格式：纯 Base64 JSON 或 GY3088:<b64>；
+   写入前先把当前存档备份，再写；失败不覆盖。 */
+const SAVE_CODE_PREFIX = 'GY3088:';
+function parseSaveText(text) {
+  try {
+    let raw = String(text == null ? '' : text).trim();
+    if (!raw) return null;
+    if (raw.indexOf(SAVE_CODE_PREFIX) === 0) raw = raw.slice(SAVE_CODE_PREFIX.length);
+    raw = raw.replace(/\s+/g, '');
+    const obj = JSON.parse(decodeURIComponent(escape(atob(raw))));
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    if (!Array.isArray(obj.collection) || !obj.collection.length || !obj.collection.every(isMon)) return null;
+    if (!migrateSave(obj)) return null;
+    return obj;
+  } catch (e) { return null; }
+}
+function importSaveText(text) {
+  const obj = parseSaveText(text);
+  if (!obj) return false;
+  try { const cur = localStorage.getItem(SAVE_KEY); if (cur) localStorage.setItem(SAVE_KEY + '_bak', cur); } catch (e) { /* ignore */ }
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(obj));
+    location.reload();
+    return true;
+  } catch (e) { return false; }
 }
 
 /* ---------------- 战斗前自动存档点（checkpoint） ----------------
@@ -1169,20 +1217,28 @@ function trainerReaction(cls) {
 }
 
 /* ---------------- 剧情 ---------------- */
-const STORY_INTRO = { id: 'intro', title: 'B-01 · 锈熄街区', text: '3088 年。地下城的光源正在熄灭，暗影从穹顶裂隙渗出。作为新晋训练师，你带着一只能量不稳的微光萤，走进了锈熄街区。' };
-const STORY_Z2 = { id: 'z2', title: 'B-02 · 冷却中枢', text: '你击退了看守兽。管道深处传来低鸣，冷却中枢的雾气里，光与暗的灵体正被同一股力量吸引。地下城更深处的裂隙……在召唤你。' };
-const STORY_END = { id: 'end', title: 'B-03 · 裂隙深处', text: '终焉守卫倒下时，整座地下城的光重新亮起。裂隙中浮现出光与暗共生的纹路——那是 3088 年的第一缕“新光”。' };
-const STORY_B4 = { id: 'b4', title: 'B-04 · 晨昏残响', text: '裂隙闭合之后，地下城更深处传来新的回响——那里光与暗尚未分家，晨昏一线同时亮着两色。曦辉天翼与永夜渊龙盘踞于此，终局的探索，从晨昏残响开始。' };
+const STORY_INTRO = { id: 'intro', title: 'B-01 · 锈熄街区', text: '3088 年。地下城的光源正在熄灭，暗影从穹顶裂隙渗出。作为新晋训练师，你带着一只能量不稳的微光萤，走进了锈熄街区。', short: '进入街区' };
+const STORY_Z2 = { id: 'z2', title: 'B-02 · 冷却中枢', text: '你击退了看守兽。管道深处传来低鸣，冷却中枢的雾气里，光与暗的灵体正被同一股力量吸引。地下城更深处的裂隙……在召唤你。', short: '前往冷却中枢' };
+const STORY_END = { id: 'end', title: 'B-03 · 裂隙深处', text: '终焉守卫倒下时，整座地下城的光重新亮起。裂隙中浮现出光与暗共生的纹路——那是 3088 年的第一缕“新光”。', short: '见证新光' };
+const STORY_B4 = { id: 'b4', title: 'B-04 · 晨昏残响', text: '裂隙闭合之后，地下城更深处传来新的回响——那里光与暗尚未分家，晨昏一线同时亮着两色。曦辉天翼与永夜渊龙盘踞于此，终局的探索，从晨昏残响开始。', short: '前往晨昏残响' };
 
+// 剧情卡（阶段 17）：可跳过——点「跳过」等同「继续探索」，剧情仍记为已读，不会反复弹出
 function showStory(story) {
   const el = $('#story');
-  el.innerHTML = '<div class="story-title">' + story.title + '</div><div>' + story.text + '</div>'
-    + '<button id="storyNext">继续探索</button>';
+  const primary = story.id === 'intro'
+    ? '<div class="story-actions"><button id="storyNext">' + (story.short || '进入街区') + '</button><button class="story-skip" id="storySkip">跳过</button></div>'
+    : '<button id="storyNext">' + (story.short || '继续探索') + '</button>';
+  el.innerHTML = '<div class="story-title">' + story.title + '</div><div>' + story.text + '</div>' + primary;
   el.classList.remove('hidden');
-  $('#storyNext').onclick = () => {
+  document.getElementById('app').classList.add('is-story');
+  const dismiss = () => {
     el.classList.add('hidden');
+    document.getElementById('app').classList.remove('is-story');
     if (!state.storySeen.includes(story.id)) { state.storySeen.push(story.id); saveState(); }
   };
+  $('#storyNext').onclick = dismiss;
+  const sk = $('#storySkip');
+  if (sk) sk.onclick = dismiss;
 }
 
 /* ---------------- HUD / 主界面 ---------------- */
@@ -2015,18 +2071,8 @@ function renderAchievementsSheet() {
 }
 
 function exportSaveText() {
-  try { return btoa(unescape(encodeURIComponent(JSON.stringify(state)))); }
+  try { return SAVE_CODE_PREFIX + btoa(unescape(encodeURIComponent(JSON.stringify(state)))); }
   catch (e) { return ''; }
-}
-function importSaveText(text) {
-  try {
-    const raw = atob(String(text || '').trim());
-    const obj = JSON.parse(decodeURIComponent(escape(raw)));
-    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.collection)) return false;
-    localStorage.setItem(SAVE_KEY, JSON.stringify(obj));
-    location.reload();
-    return true;
-  } catch (e) { return false; }
 }
 
 /* ---------------- PWA：离线缓存与安装 ---------------- */
@@ -2111,6 +2157,12 @@ const PWA = (() => {
   return { init: init, status: status, promptInstall: promptInstall, refresh: refresh };
 })();
 
+// 低配流畅模式：把开关同步到 3D 渲染层（diorama3d.js 的 setQuality），没有 3D 时只记状态
+function applyLowPerfSetting() {
+  try { if (window.__GY3D && typeof window.__GY3D.setQuality === 'function') window.__GY3D.setQuality(state && state.lowPerf ? 'low' : 'high'); } catch (e) {}
+  try { document.documentElement.classList.toggle('low-perf', !!(state && state.lowPerf)); } catch (e) {}
+}
+
 function renderSettingsSheet() {
   const au = state.audio || { sound: true, sfxVol: 0.6, musicVol: 0.22 };
   const pct = (v) => Math.round(v * 100);
@@ -2155,18 +2207,59 @@ function renderSettingsSheet() {
     const code = exportSaveText();
       openSheet('导出存档', '<div class="card"><b>存档码</b><div class="muted" style="margin-top:6px">复制这串字符，粘贴到另一个设备的「导入存档」即可继续。</div>'
       + '<textarea id="saveCode" readonly style="width:100%;height:120px;margin-top:8px;background:#14111c;color:#e9e4d6;border:1px solid #c9a45c55;border-radius:6px;padding:8px;font-size:12px;word-break:break-all"></textarea>'
+      + '<div class="muted" id="saveSize" style="margin-top:6px"></div>'
       + '<div class="btn-row"><button class="btn primary" id="copySave">复制</button><button class="btn" id="closeExport">关闭</button></div></div>');
     const ta = $('#saveCode'); ta.value = code;
+    const sz = $('#saveSize'); if (sz) sz.textContent = '已生成 · ' + code.length + ' 字符（适合粘贴到微信 / 备忘录保存）';
     $('#copySave').onclick = () => { ta.select(); try { document.execCommand('copy'); toast('已复制到剪贴板'); } catch (e) { toast('请手动复制'); } };
     $('#closeExport').onclick = () => renderSettingsSheet();
   };
   $('#importBtn').onclick = () => {
-    openSheet('导入存档', '<div class="card"><b>粘贴存档码</b><div class="muted" style="margin-top:6px">导入会覆盖当前进度，请先导出备份。</div>'
-      + '<textarea id="saveIn" style="width:100%;height:120px;margin-top:8px;background:#14111c;color:#e9e4d6;border:1px solid #c9a45c55;border-radius:6px;padding:8px;font-size:12px" placeholder="粘贴存档码…"></textarea>'
+    openSheet('导入存档', '<div class="card"><b>粘贴存档码</b><div class="muted" style="margin-top:6px">导入会覆盖当前进度，请先导出备份。支持本作新旧两种存档码。</div>'
+      + '<textarea id="saveIn" style="width:100%;height:120px;margin-top:8px;background:#14111c;color:#e9e4d6;border:1px solid #c9a45c55;border-radius:6px;padding:8px;font-size:12px" placeholder="粘贴存档码（以 GY3088: 开头，或旧版纯字母数字串）…"></textarea>'
+      + '<div class="muted" id="saveInInfo" style="margin-top:6px;min-height:18px"></div>'
       + '<div class="btn-row"><button class="btn primary" id="doImport">导入并读取</button><button class="btn" id="closeImport">取消</button></div></div>');
     $('#closeImport').onclick = () => renderSettingsSheet();
-    $('#doImport').onclick = () => { const ok = importSaveText($('#saveIn').value); if (!ok) toast('存档码无效，请检查后重试'); };
+    const refreshIn = () => {
+      const v = ($('#saveIn').value || '').trim();
+      const info = $('#saveInInfo'); if (!info) return;
+      if (!v) { info.textContent = ''; info.style.color = ''; return; }
+      const obj = parseSaveText(v);
+      if (obj) {
+        const cur = obj.collection.find((m) => m.uid === obj.activeUid) || obj.collection[0];
+        const sp = SPECIES_MAP[cur.species] || { name: '?' };
+        info.textContent = '检测到存档：训练师 Lv.' + obj.trainerLv + ' · 队伍 ' + obj.collection.length + ' 只 · 出战 ' + sp.name + (obj.zoneIdx ? ' · ' + ZONES[obj.zoneIdx].id : '');
+        info.style.color = 'var(--g-gold2)';
+      } else { info.textContent = '还无法识别——请粘贴完整存档码。'; info.style.color = '#e08a7a'; }
+    };
+    $('#saveIn').addEventListener('input', refreshIn);
+    $('#doImport').onclick = () => {
+      if (!parseSaveText($('#saveIn').value)) { toast('存档码无效，请检查是否粘贴完整'); $('#saveInInfo').style.color = '#e08a7a'; $('#saveInInfo').textContent = '存档码无效，未覆盖当前存档。'; return; }
+      const ok = importSaveText($('#saveIn').value);
+      if (!ok) toast('存档码无效，请检查是否粘贴完整');
+    };
   };
+  // 体验卡片（阶段 17）：低配流畅模式 + 新手教学回看；插在「存档」卡片之后
+  let expCard = document.getElementById('expCard');
+  if (!expCard) { expCard = document.createElement('div'); expCard.id = 'expCard'; }
+  expCard.className = 'card';
+  expCard.innerHTML = '<div class="row"><b>低配流畅模式</b><span class="pill ' + (state.lowPerf ? 'cyan' : '') + '" id="lowPerfState">' + (state.lowPerf ? '已开启' : '关闭') + '</span></div>'
+    + '<p class="muted" style="margin:6px 0 10px;line-height:1.6">关闭 3D 阴影、降低渲染分辨率；低端机自动开启，也可手动强制开启。</p>'
+    + '<div class="btn-row" style="flex-wrap:wrap"><button class="btn ' + (state.lowPerf ? 'primary' : '') + '" id="lowPerfToggle">' + (state.lowPerf ? '关闭低配模式' : '开启低配模式') + '</button>'
+    + '<button class="btn" id="tutReplay">回看新手教学</button></div>';
+  (() => {
+    const body0 = $('#sheetBody');
+    const cards0 = body0.querySelectorAll('.card');
+    const anchor0 = cards0[1] || cards0[cards0.length - 1];
+    if (anchor0 && anchor0.parentNode) anchor0.parentNode.insertBefore(expCard, anchor0.nextSibling); else body0.appendChild(expCard);
+    $('#lowPerfToggle').onclick = () => {
+      state.lowPerf = !state.lowPerf; saveState();
+      applyLowPerfSetting();
+      renderSettingsSheet();
+      toast(state.lowPerf ? '已开启低配流畅模式' : '已关闭低配流畅模式');
+    };
+    $('#tutReplay').onclick = () => showFirstBattleGuide();
+  })();
   // 战斗前自动存档点卡片：插在「存档」卡片之后
   (() => {
     const cp = checkpointInfo();
@@ -2187,7 +2280,7 @@ function renderSettingsSheet() {
     const body = $('#sheetBody');
     // 找第二个 card（存档卡）之后插入
     const cards = body.querySelectorAll('.card');
-    const anchor = cards[1] || cards[cards.length - 1];
+    const anchor = document.getElementById('expCard') || cards[1] || cards[cards.length - 1];
     if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor.nextSibling);
     else body.appendChild(card);
     const cpRestore = $('#cpRestore');
@@ -2361,13 +2454,24 @@ function enterBattle(enemy, isBoss) {
       : '野生的 ' + SPECIES_MAP[enemy.species].name + ' 出现了！'
         + (enemy.shiny ? ' <span style="color:#ffd76a">✨ 异色个体！</span>' : '')
         + (enemy.trait && TRAIT_MAP[enemy.trait] ? '（天赋：' + TRAIT_MAP[enemy.trait].name + '）' : ''));
-  // 首次进入战斗：自动弹出一次核心教学（束缚 → 压血 → 投饵）
+  // 首次进入战斗：弹出一次 3 步战斗教学（① 束缚 ② 压血 ③ 投饵捕获），每步一行要点
   if (!isBoss && !state.tutorialSeen.includes('firstBattle')) {
     state.tutorialSeen.push('firstBattle');
     saveState();
-    showTutorial('firstBattle', '战斗教学', '先点技能「捕光网 / 影网」束缚敌人，让它 2 回合无法行动；再用攻击压低它的 HP；血量越低越容易捕获。点「道具」投出属性诱饵即可尝试捕获——成功就能把它收进队伍。');
+    showFirstBattleGuide();
   }
   maybeAuto(1100);
+}
+
+// 新手：首战 3 步教学（战斗中可以打开关闭，关掉后不再自动弹）
+function showFirstBattleGuide() {
+  openSheet('第一次战斗 · 三步上手',
+    '<div class="card tut-card"><div class="tut-row"><span class="tut-n">1</span><div><b>先束缚</b><span class="muted">点技能「捕光网 / 影网」，让敌人 2 回合无法行动，也更难逃跑。</span></div></div>'
+    + '<div class="tut-row"><span class="tut-n">2</span><div><b>再压血</b><span class="muted">用攻击技能把它的 HP 压低——HP 越低，捕获越容易。</span></div></div>'
+    + '<div class="tut-row"><span class="tut-n">3</span><div><b>投饵捕获</b><span class="muted">点「道具」→ 选属性诱饵投出，成功后它就会加入队伍。</span></div></div>'
+    + '<div class="tut-tip">小提示：属性克制——光克暗、暗克光（伤害 ×1.5）。</div></div>'
+    + '<div class="btn-row"><button class="btn primary" id="tutOk">开始战斗</button></div>');
+  $('#tutOk').onclick = () => { closeSheet(); if (state) saveState(); };
 }
 
 // 教学/提示卡：用弹窗层（战斗中也能盖在最上层），记录在 tutorialSeen
@@ -2993,9 +3097,22 @@ async function handleAllyFaint() {
     if (!state.tutorialSeen.includes('firstDefeat')) {
       state.tutorialSeen.push('firstDefeat');
       saveState();
-      setTimeout(() => showTutorial('firstDefeat', '打不过怎么办？', '① 先换属性克制它的怪兽（光克暗、暗克光 ×1.5）；② 用「捕光网/影网」束缚，让它 2 回合无法行动；③ 残血及时用急救凝胶或换兽；④ 先去打野生怪练级、升级训练师再回来挑战首领。更多技巧点右下角「手册」。'), 300);
+      setTimeout(() => showDefeatGuide(), 300);
     }
   }
+}
+
+// 新手：首次全灭后的「打不过怎么办」四条指引（阶段 17 改成要点列表，可一眼扫完）
+function showDefeatGuide() {
+  openSheet('打不过怎么办？',
+    '<div class="card tut-card"><ul class="tut-list">'
+    + '<li><b>换克制</b><span class="muted">光克暗、暗克光，伤害 ×1.5；同属性 ×0.75。</span></li>'
+    + '<li><b>先束缚</b><span class="muted">「捕光网 / 影网」让敌人 2 回合不能行动。</span></li>'
+    + '<li><b>保住血线</b><span class="muted">残血用急救凝胶，或换一只满血的怪兽顶上。</span></li>'
+    + '<li><b>练级再来</b><span class="muted">打野生怪升训练师等级；更多技巧点右下角「手册」。</span></li>'
+    + '</ul></div>'
+    + '<div class="btn-row"><button class="btn primary" id="tutOk">知道了</button></div>');
+  $('#tutOk').onclick = closeSheet;
 }
 
 // 全队回复满 HP（战斗结束/战败复活用，不扣任何资源）
@@ -3044,7 +3161,14 @@ function expForLevel(lv) { return 18 + lv * 14; }
 
 /* ---------------- 初始化 ---------------- */
 function init() {
+  // 低端机自动默认开启低配模式（仅首次：用户手动选择后以存档为准）；
+  // 必须在 loadState 之前定，因为 loadState 里的 migrateSave 会把缺失的 lowPerf 补成 false。
+  let hwLow = false;
+  try { hwLow = (isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2) || (isFinite(navigator.hardwareConcurrency) && navigator.hardwareConcurrency <= 2); } catch (e) {}
+  const rawSaveForLow = (() => { try { const r = localStorage.getItem(SAVE_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } })();
   state = loadState() || newState();
+  if (hwLow && !(rawSaveForLow && typeof rawSaveForLow.lowPerf === 'boolean')) { state.lowPerf = true; try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) {} }
+  applyLowPerfSetting();
   setBattleSpeed(state.battleSpeed);
   saveState();
   renderHud();
@@ -3168,6 +3292,7 @@ if (/[?&]dev=1\b/.test(location.search)) {
     rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet,
   idleFight, setIdle, IDLE_INTERVAL, grantMonXp, addTrainerXp,
     saveCheckpoint, restoreCheckpoint, checkpointInfo, clearCheckpoint, armCheckpoint, buildCheckpoint,
+    parseSaveText, importSaveText, exportSaveText, applyLowPerfSetting, showFirstBattleGuide, showDefeatGuide, showStory, STORY_INTRO, STORY_Z2, STORY_END, STORY_B4,
     get checkpointArmed() { return checkpointArmed; },
     get audio() { return AudioFX; }, sfx,
     get gy3d() { return window.__GY3D || null; },

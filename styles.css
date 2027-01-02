@@ -508,3 +508,36 @@ body,#app,.hud,.action-bar,.battle,.sheet,.ending{font-family:"Songti SC","STSon
 .dmg-float.weak{color:#9aa7bd;font-size:21px}
 .dmg-float.heal{color:#7dffb0}
 @keyframes dmgFloat{0%{opacity:0;transform:translate(-50%,12px) scale(.6)}18%{opacity:1;transform:translate(-50%,0) scale(1.12)}100%{opacity:0;transform:translate(-50%,-48px) scale(1)}}
+
+/* ===== 阶段 17：新手体验 / 低配模式 / 存档导入 ===== */
+/* 开场剧情卡：右上角「跳过」 */
+.story .story-actions{display:flex;gap:10px;margin-top:12px}
+.story .story-actions #storyNext{flex:1 1 auto;margin-top:0}
+.story .story-skip{flex:0 0 72px;width:auto!important;margin-top:0!important;padding:10px 8px!important;font-size:13px!important;font-weight:400!important;letter-spacing:.14em!important;background:transparent!important;border:1px solid rgba(201,164,92,.45)!important;color:var(--g-dim)!important;clip-path:none!important}
+.story .story-skip:active{color:var(--g-gold2)!important;background:rgba(201,164,92,.16)!important}
+/* 首战 3 步教学卡 */
+.tut-card{padding:14px 14px 10px!important}
+.tut-row{display:flex;gap:10px;align-items:flex-start;margin-bottom:11px}
+.tut-n{flex:0 0 22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#1a130b;background:linear-gradient(180deg,#e8c07a,#b98a3e);box-shadow:0 0 0 1px rgba(232,192,122,.5)}
+.tut-row b{display:block;font-size:13px;letter-spacing:.08em;color:var(--g-gold2)!important;margin-bottom:2px}
+.tut-row .muted{display:block;line-height:1.55}
+.tut-tip{margin-top:2px;padding-top:8px;border-top:1px dashed rgba(201,164,92,.3);font-size:12px;line-height:1.6;color:var(--g-dim)}
+.tut-list{margin:0;padding-left:18px;line-height:1.75;font-size:13px}
+.tut-list b{color:var(--g-gold2)!important;margin-right:6px}
+.tut-list li{margin-bottom:5px}
+/* 低配流畅模式（html.low-perf）：关掉毛玻璃与静态动画，减少合成开销 */
+html.low-perf .story,html.low-perf .abtn,html.low-perf #stage3d .pad-btn{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html.low-perf .sheet{animation:none!important}
+html.low-perf #stage3d{transition:none!important}
+html.low-perf #bgPhoto{display:none!important}
+/* 设置里的操作按钮：小屏自动换行，不溢出 */
+#expCard .btn-row{flex-wrap:wrap}
+@media (max-width:640px){
+  .sheet .btn-row .btn{padding:11px 12px;font-size:13px}
+  #expCard .btn-row .btn{flex:1 1 auto;min-width:0}
+  .story{padding:14px 14px 12px}
+  .story .story-skip{flex:0 0 64px;font-size:12px!important}
+}
+
+/* 剧情卡显示时隐藏右下角「手册」，避免和剧情按钮叠在一起 */
+#app.is-story .hud-guide{display:none!important}
