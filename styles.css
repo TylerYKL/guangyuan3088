@@ -135,6 +135,15 @@ html.stage3d-on #bgPhoto.show{opacity:1}
 .status-tags .st{padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);color:#cfe0ff}
 .status-tags .st.atkdown{background:rgba(255,92,122,.16);color:#ffb3c1}
 .status-tags .st.guard{background:rgba(87,230,255,.14);color:var(--cyan)}
+/* 阶段 22：能量 / 蓄力 */
+.status-tags .st.charge{background:rgba(255,215,106,.18);color:#ffd76a}
+.exp-tag.charge-tag{color:#ffd76a;background:rgba(255,215,106,.14)}
+.charge-hint{grid-column:1/-1;font-size:10px;color:var(--g-dim,#8a8478);line-height:1.4;padding:0 2px}
+.charge-hint.on{color:#ffd76a}
+.move-btn .mcharge{color:#ffd76a;font-weight:700}
+.move-grid > .btn-row{gap:4px;margin-top:2px}
+.move-grid > .btn-row .btn{flex:1 1 auto;min-width:0;padding:8px 2px;font-size:11px;white-space:nowrap;overflow:visible}
+.move-btn.charged{border-color:rgba(255,215,106,.8)!important;box-shadow:0 0 0 1px rgba(255,215,106,.25),inset 0 0 18px rgba(255,215,106,.1)!important}
 .exp-tag{color:var(--muted);align-self:center}
 .exp-bar{flex:1;height:4px;border-radius:4px;background:rgba(255,255,255,.07);overflow:hidden;max-width:110px}
 .exp-fill{height:100%;width:0;background:linear-gradient(90deg,var(--light2),var(--light));transition:width .4s}

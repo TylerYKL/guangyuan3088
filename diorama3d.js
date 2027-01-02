@@ -1797,6 +1797,8 @@ function createDiorama() {
       case 'bind': pushBattleAnim('enemy', 'bound', 0.9); fireRing(eX, eZ, 0x9fd3dc, false); fxSwirl(eX, eZ, 0x9fd3dc, 10); break;
       case 'enemyBound': pushBattleAnim('enemy', 'bound', 0.7); fxSwirl(eX, eZ, 0x9fd3dc, 6); break;
       case 'buff': pushBattleAnim('ally', 'buff', 0.55); fireRing(aX, aZ, accent, false); fxRise(aX, aZ, accent, 10); break;
+      case 'charge': pushBattleAnim('ally', 'buff', 0.6); fireRing(aX, aZ, 0xffd76a, true); fxRise(aX, aZ, 0xffd76a, 16); break;
+      case 'enemyCharge': pushBattleAnim('enemy', 'buff', 0.6); fireRing(eX, eZ, 0xff8a5a, true); fxRise(eX, eZ, 0xff8a5a, 16); break;
       case 'debuff': pushBattleAnim('enemy', 'debuff', 0.55); fxMist(eX, eZ, 0x8a6fd0, 12); break;
       case 'enemyBuff': pushBattleAnim('enemy', 'buff', 0.55); fireRing(eX, eZ, accent, false); fxRise(eX, eZ, accent, 10); break;
       case 'heal': pushBattleAnim('ally', 'heal', 0.6); fireRing(aX, aZ, 0x8fd6a0, false); fxRise(aX, aZ, 0x8fd6a0, 12); break;

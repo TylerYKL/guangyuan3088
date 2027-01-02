@@ -1414,8 +1414,9 @@ function finishEventBattle(ev, defeated) {
     en.dim = SPECIES_MAP[next.id].dim;
     en.stages = { atk: 0, def: 0, spd: 0 };
     battleState.enemy = en;
+    en.charged = false;
     battleState.bind = 0; battleState.capture = 0; battleState.enemyUsedUtility = false;
-    battleState.round++; battleState.ep = Math.min(99, battleState.ep + 1);
+    battleState.round++; battleState.ep = Math.min(EP_CAP, battleState.ep + EP_PER_TURN);
     battleState.enemyUsedUtility = false;
     setLog(ev.name + ' 派出了 ' + en.name + '！');
     renderBattleAll();
@@ -2662,11 +2663,19 @@ function startWild() {
 
 /* ---------------- 战斗核心 ---------------- */
 let battleState = { active: false };
+/* ---------------- 能量 / 蓄力规则（阶段 22） ----------------
+   每回合能量 +2，上限 EP_CAP；大招（耗 2）不再需要攒两回合，但每回合只能做一件事，
+   所以「放大招」还是「攒一回合蓄力」成了真正的取舍。
+   蓄力：本回合不攻击，下回合攻击技能伤害 ×CHARGE_MULT（无论命中与否都消耗）。 */
+const EP_CAP = 4;
+const EP_PER_TURN = 2;
+const CHARGE_MULT = 2;
 
 function statStage(mon, stat) {
   const d = mon.stages && mon.stages[stat] ? mon.stages[stat] : 0;
   return d >= 0 ? (2 + 0.3333 * d) : 2 / (2 - 0.3333 * d);
 }
+function isAttackMove(m) { return !!m && (m.type === 'light' || m.type === 'dark') && (m.power || 0) > 0; }
 function calcDamage(att, def, move) {
   const stab = att.species === move.dim || (move.type === att.dim) ? 1.25 : 1;
   const eff = (move.type === 'light' && def.dim === 'dark') || (move.type === 'dark' && def.dim === 'light') ? 1.5
@@ -2674,8 +2683,9 @@ function calcDamage(att, def, move) {
   const base = (move.power * ((att.atk + eqBonus(att, 'weapon')) * statStage(att, 'atk')) / Math.max(1, (def.def + eqBonus(def, 'armor')) * statStage(def, 'def')) / 50) * 2.2 * 10 / 2;
   const tAtt = att.trait === 'atk' ? 1.08 : 1;
   const tDef = def.trait === 'def' ? 0.92 : 1;
-  const dmg = Math.max(1, Math.round((base + 5) * (0.9 + Math.random() * 0.2) * stab * eff * tAtt * tDef));
-  return { dmg, eff };
+  const charged = att.charged ? CHARGE_MULT : 1;
+  const dmg = Math.max(1, Math.round((base + 5) * (0.9 + Math.random() * 0.2) * stab * eff * tAtt * tDef * charged));
+  return { dmg, eff, charged: charged > 1 };
 }
 const effSpd = (m) => Math.round(((m && m.spd ? m.spd : 0) + eqBonus(m, 'boots')) * (m && m.trait === 'spd' ? 1.1 : 1));
 
@@ -2699,6 +2709,7 @@ function enterBattle(enemy, isBoss) {
   ally.dim = SPECIES_MAP[ally.species].dim;
   ally.stages = { atk: 0, def: 0, spd: 0 };
   enemy.stages = { atk: 0, def: 0, spd: 0 };
+  ally.charged = false; enemy.charged = false;
   enemy.hp = Math.min(enemy.hp, enemy.maxHp);
   state.seen[enemy.species] = true;
   if (isBoss) state.seen[enemy.species] = true;
@@ -2802,7 +2813,9 @@ function renderBattleAll() {
   const est = statusTags(e, false);
   $('#eStatus').innerHTML = est;
   const epEl = $('#aEnergy');
-  if (epEl) epEl.textContent = '能量 ' + (b.ep|0) + ' · 可战 ' + state.collection.filter((m) => m.hp > 0).length + ' 只';
+  if (epEl) epEl.textContent = '能量 ' + (b.ep|0) + '/' + EP_CAP + ' · 可战 ' + state.collection.filter((m) => m.hp > 0).length + ' 只';
+  const chargeEl = $('#aCharge');
+  if (chargeEl) chargeEl.style.display = a.charged ? '' : 'none';
   drawMonsterOnCanvas($('#enemySprite'), e.species, 'up', false, e.shiny === true);
   drawMonsterOnCanvas($('#allySprite'), a.species, 'left', evoStageOf(a), a.shiny === true);
   renderMovePanel();
@@ -2827,6 +2840,7 @@ function statusTags(mon, ally) {
   if (mon.stages && mon.stages.def < 0) html += '<span class="st atkdown">防御↓' + (-mon.stages.def) + '</span>';
   if (battleState.status && !ally && battleState.status.enemy === 'bind') html += '<span class="st guard">束缚</span>';
   if (battleState.status && ally && battleState.status.bind > 0) html += '<span class="st guard">被束缚</span>';
+  if (ally && battleState.ally && battleState.ally.charged) html += '<span class="st charge">⚡蓄力 · 下次攻击 ×' + CHARGE_MULT + '</span>';
   return html;
 }
 
@@ -2842,16 +2856,23 @@ function renderMovePanel() {
     const mp = m.cost > 0 ? ' · 耗能 ' + m.cost : '';
     const stv = slv > 1 ? ' · <span class="sk-lv">强化 Lv.' + slv + '</span>' : '';
     const disabled = m.cost > b.ep ? ' disabled' : '';
-    return '<button class="move-btn ' + (m.type === 'utility' ? 'utility' : '') + '" data-move="' + i + '"' + disabled + '>'
+    const charged = a.charged && isAttackMove(m) ? ' <span class="mcharge">⚡蓄力 ×' + CHARGE_MULT + '</span>' : '';
+    return '<button class="move-btn ' + (m.type === 'utility' ? 'utility' : '') + (charged ? ' charged' : '') + '" data-move="' + i + '"' + disabled + '>'
       + '<div class="mrow"><span class="mname">' + m.name + '</span><span class="mtype ' + cls + '">' + typeName + '</span></div>'
-      + '<span class="mpow">' + power + mp + stv + '</span><span class="mdesc">' + m.desc + '</span></button>';
+      + '<span class="mpow">' + power + mp + stv + charged + '</span><span class="mdesc">' + m.desc + '</span></button>';
   }).join('');
-  $('#moveGrid').innerHTML = btns
+  const chargeHint = a.charged
+    ? '<div class="charge-hint on">⚡ 蓄力中：下一次攻击技能伤害 ×' + CHARGE_MULT + '（使用后消耗）</div>'
+    : '<div class="charge-hint">能量每回合 +' + EP_PER_TURN + '（上限 ' + EP_CAP + '）· 可放弃本回合行动来「蓄力」，下回合攻击 ×' + CHARGE_MULT + '</div>';
+  $('#moveGrid').innerHTML = chargeHint + btns
     + '<div class="btn-row"><button class="btn" id="openItems">道具</button><button class="btn" id="openSwap">换兽</button>'
-    + '<button class="btn' + (state.autoBattle ? ' primary' : '') + '" id="autoBtn">⏵ 自动战斗 ' + (state.autoBattle ? '开' : '关') + '</button></div>';
+    + '<button class="btn" id="chargeBtn"' + (a.charged ? ' disabled' : '') + '>⚡ 蓄力</button>'
+    + '<button class="btn' + (state.autoBattle ? ' primary' : '') + '" id="autoBtn" title="自动战斗">⏵ 自动</button></div>';
   document.querySelectorAll('#moveGrid .move-btn').forEach((btn) => {
     btn.onclick = () => playerAction('move', parseInt(btn.dataset.move, 10));
   });
+  const chargeBtn = $('#chargeBtn');
+  if (chargeBtn) chargeBtn.onclick = () => playerAction('charge');
   $('#openItems').onclick = openItemPanel;
   $('#openSwap').onclick = openSwapPanel;
   $('#autoBtn').onclick = () => {
@@ -2954,13 +2975,17 @@ function autoPickMove() {
     }
     if (score > bestScore) { bestScore = score; best = i; }
   }
+  // 蓄力：本回合放不起任何攻击技（且不在蓄力中）时蓄力一回合
+  if (!a.charged && bestScore < 0) return 'charge';
   return best;
 }
 async function autoAct() {
   const b = battleState;
   if (!state.autoBattle || !b.active) return;
   if (autoBlocked()) { maybeAuto(900); return; }
-  playerAction('move', autoPickMove());
+  const pickMv = autoPickMove();
+  if (pickMv === 'charge') playerAction('charge');
+  else playerAction('move', pickMv);
 }
 
 async function playerAction(kind, value) {
@@ -2974,6 +2999,7 @@ async function playerAction(kind, value) {
     else if (kind === 'heal') await doHeal();
     else if (kind === 'drink') await doDrink();
     else if (kind === 'swap') await doSwap(value);
+    else if (kind === 'charge') await doCharge();
   } catch (err) { console.error(err); }
   // 若战斗已结束（例如撤退/被捕获），不要写回已失效的战斗对象
   if (battleState === b && b.active) b.busy = false;
@@ -2991,6 +3017,15 @@ async function enemyTurn() {
   const b = battleState, e = b.enemy, a = b.ally;
   if (!b.active || e.hp <= 0) return;
   if (a.hp <= 0) return;
+  if (b.round >= 5 && (b.round - 5) % 4 === 0 && !e.charged && !e.isBoss) {
+    e.charged = true;
+    setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』正在积蓄力量……下回合攻击 ×' + CHARGE_MULT + '！');
+    b3d('enemyCharge');
+    sfx('bind');
+    await sleep(650);
+    renderBattleAll();
+    return;
+  }
   if (b.bind > 0) {
     b.bind--;
     setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』被束缚，无法行动！');
@@ -3004,7 +3039,9 @@ async function enemyTurn() {
     const util = SPECIES_MAP[e.species].moves.find((m) => m.type === 'utility');
     if (util && Math.random() < 0.35) { mv = util; b.enemyUsedUtility = true; }
   }
-  setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』使用了 ' + mv.name + '！');
+  const enemyCharged = !!e.charged;
+  if (isAttackMove(mv)) e.charged = false;
+  setLog('『' + (e.name || SPECIES_MAP[e.species].name) + '』使用了 ' + mv.name + '！' + (enemyCharged ? '（⚡蓄力释放 ×' + CHARGE_MULT + '）' : ''));
   sfx('attack', mv.type);
   b3d('enemyAttack', { type: mv.type, power: mv.power || 0, name: mv.name, desc: mv.desc || '' });
   await sleep(500);
@@ -3023,7 +3060,7 @@ async function enemyTurn() {
   b3d('allyHit', { eff, dmg, type: mv.type });
   trainerReaction('hurt');
   sfx('hurt');
-  setLog('对 ' + monName(a) + ' 造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
+  setLog('对 ' + monName(a) + ' 造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : '') + (enemyCharged ? ' ⚡蓄力爆发！' : ''));
   floatDmg('ally-side', '-' + dmg, eff > 1 ? 'eff' : eff < 1 ? 'weak' : '');
   if (mv.debuff) a.stages[mv.debuff.stat] = clamp(a.stages[mv.debuff.stat] - mv.debuff.steps, -3, 3);
   if (mv.drain) { const dhp = Math.round(dmg * mv.drain); e.hp = Math.min(e.maxHp, e.hp + dhp); floatDmg('enemy-side', '+' + dhp, 'heal'); }
@@ -3046,12 +3083,14 @@ async function doPlayerMove(idx) {
     if (!b.active) return;
     if (b.ally.uid !== uidBefore || a.hp <= 0) {
       // 我方已倒下并自动换兽：本回合行动作废
-      b.ep = Math.min(99, b.ep + 1); b.round++; renderBattleAll(); return;
+      b.ep = Math.min(EP_CAP, b.ep + EP_PER_TURN); b.round++; renderBattleAll(); return;
     }
   }
   b.ep -= (mv.cost || 0);
   if (b.bind > 0 && mv.type !== 'psychic') { /* 束缚只影响敌方 */ }
-  setLog(monName(a) + ' 使用了 ' + mv.name + '！');
+  const wasCharged = !!a.charged;
+  if (isAttackMove(mv)) a.charged = false; // 攻击（无论命中）都会消耗蓄力
+  setLog(monName(a) + ' 使用了 ' + mv.name + '！' + (wasCharged ? '（⚡蓄力释放 ×' + CHARGE_MULT + '）' : ''));
   sfx('attack', mv.type);
   trainerReaction('strike');
   stageFx.beam();
@@ -3093,7 +3132,7 @@ async function doPlayerMove(idx) {
       fx('enemy', 'burst');
       sfx('hit');
       b3d('enemyHit', { eff, dmg, type: mv.type, drain: !!mv.drain });
-      setLog('造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''));
+      setLog('造成 ' + dmg + ' 点伤害' + (eff > 1 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : '') + (wasCharged ? ' ⚡蓄力爆发！' : ''));
       floatDmg('enemy-side', '-' + dmg, eff > 1 ? 'eff' : eff < 1 ? 'weak' : '');
       if (mv.drain) { a.hp = Math.min(a.maxHp, a.hp + Math.round(dmg * mv.drain)); b3d('heal'); floatDmg('ally-side', '+' + Math.round(dmg * mv.drain), 'heal'); }
     }
@@ -3109,7 +3148,26 @@ async function doPlayerMove(idx) {
     await enemyTurn();
   }
   if (b.active) {
-    b.ep = Math.min(99, b.ep + 1);
+    b.ep = Math.min(EP_CAP, b.ep + EP_PER_TURN);
+    b.round++;
+    renderBattleAll();
+  }
+}
+
+// 蓄力：放弃本回合行动，下回合的攻击技能伤害 ×CHARGE_MULT
+async function doCharge() {
+  const b = battleState, a = b.ally;
+  if (!b.active || a.hp <= 0) return;
+  if (a.charged) { setLog('已经在蓄力了，直接攻击吧！'); await sleep(400); return; }
+  a.charged = true;
+  b3d('charge');
+  sfx('bind');
+  setLog(monName(a) + ' 开始蓄力……下回合攻击 ×' + CHARGE_MULT + '！');
+  await sleep(600);
+  renderBattleAll();
+  await enemyTurn();
+  if (b.active) {
+    b.ep = Math.min(EP_CAP, b.ep + EP_PER_TURN);
     b.round++;
     renderBattleAll();
   }
@@ -3228,24 +3286,24 @@ async function doHeal() {
   await sleep(650);
   renderBattleAll();
   await enemyTurn();
-  if (b.active) { b.ep = Math.min(99, b.ep + 1); b.round++; renderBattleAll(); }
+  if (b.active) { b.ep = Math.min(EP_CAP, b.ep + EP_PER_TURN); b.round++; renderBattleAll(); }
 }
 
 async function doDrink() {
   const b = battleState, a = b.ally;
   if ((state.drinks || 0) <= 0) { setLog('没有充能饮料了。'); await sleep(500); return; }
-  if (b.ep >= 99) { setLog('能量已满，不需要饮料。'); await sleep(500); return; }
+  if (b.ep >= EP_CAP) { setLog('能量已满，不需要饮料。'); await sleep(500); return; }
   state.drinks--;
   saveState(); renderHud();
   b.ep = Math.min(99, b.ep + 2);
   fx('ally', 'heal');
   sfx('heal');
   b3d('buff');
-  setLog('一饮而尽，能量 +2（当前 ' + b.ep + '）。');
+  setLog('一饮而尽，能量 +2（当前 ' + b.ep + '/' + EP_CAP + '）。');
   await sleep(650);
   renderBattleAll();
   await enemyTurn();
-  if (b.active) { b.ep = Math.min(99, b.ep + 1); b.round++; renderBattleAll(); }
+  if (b.active) { b.ep = Math.min(EP_CAP, b.ep + EP_PER_TURN); b.round++; renderBattleAll(); }
 }
 
 async function doSwap(uid) {
@@ -3256,13 +3314,14 @@ async function doSwap(uid) {
   state.activeUid = m.uid;
   b.ally.dim = SPECIES_MAP[m.species].dim;
   b.ally.stages = { atk: 0, def: 0, spd: 0 };
+  b.ally.charged = false;
   saveState();
   sfx('click');
   setLog('去吧，' + monName(m) + '！');
   await sleep(500);
   renderBattleAll();
   await enemyTurn();
-  if (b.active) { b.ep = Math.min(99, b.ep + 1); b.round++; renderBattleAll(); }
+  if (b.active) { b.ep = Math.min(EP_CAP, b.ep + EP_PER_TURN); b.round++; renderBattleAll(); }
 }
 
 async function handleEnemyDefeated() {
@@ -3345,6 +3404,7 @@ async function handleAllyFaint() {
     state.activeUid = alive.uid;
     b.ally = alive;
     if (!b.ally.stages) b.ally.stages = { atk: 0, def: 0, spd: 0 };
+    b.ally.charged = false;
     setLog('自动换上 ' + monName(alive) + '！');
     await sleep(600);
     renderBattleAll();
@@ -3551,7 +3611,7 @@ if (/[?&]dev=1\b/.test(location.search)) {
     spawnBoss() { state.explored = EXPLORE_NEED; startWild(); },
     // 供仿真测试使用的确定性入口（?dev=1 才暴露）
     getCatchChance: currentCatchChance, calcDamage, statStage,
-    doPlayerMove, doBait, doHeal, doSwap, enemyTurn, retreatBattle,
+    doPlayerMove, doBait, doHeal, doSwap, doCharge, enemyTurn, retreatBattle, isAttackMove, EP_CAP, EP_PER_TURN, CHARGE_MULT,
     corridorInfo, startCorridor, corridorNextFloor, corridorEnemy, corridorEnemyDef, corridorChoose,
     claimCorridorReward, weekStr, migrateSave, SAVE_VERSION,
     rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet, renderTeamSheet,
