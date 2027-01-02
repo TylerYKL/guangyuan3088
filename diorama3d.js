@@ -3518,6 +3518,125 @@ function createDiorama() {
 }
 
 /* ================================================================
+ * 编队擂台：可旋转的 3D 展示台（独立渲染器，只在编队面板打开时渲染）
+ * ================================================================ */
+function createArenaStage(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+  const key = new THREE.DirectionalLight(0xfff2d8, 1.8); key.position.set(2.2, 3.4, 2.6); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x8fb7ff, 0.9); rim.position.set(-2.2, 1.4, -2.0); scene.add(rim);
+  const fill = new THREE.PointLight(0xffc670, 0.8, 9, 2); fill.position.set(0, 1.6, 1.8); scene.add(fill);
+
+  const root = new THREE.Group(); scene.add(root);
+  // —— 擂台：圆形石台 + 双层描金台阶 + 发光环 ——
+  const platMat = new THREE.MeshStandardMaterial({ color: 0x2a2438, roughness: 0.62, metalness: 0.35 });
+  const platMat2 = new THREE.MeshStandardMaterial({ color: 0x1a1626, roughness: 0.75, metalness: 0.3 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xc9a45c, roughness: 0.35, metalness: 0.85 });
+  const plat = new THREE.Mesh(new THREE.CylinderGeometry(1.34, 1.42, 0.16, 48), platMat); plat.position.y = -0.08; root.add(plat);
+  const step = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.72, 0.14, 48), platMat2); step.position.y = -0.23; root.add(step);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.34, 0.028, 8, 64), goldMat); ring.rotation.x = Math.PI / 2; ring.position.y = 0.0; root.add(ring);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.022, 8, 64), goldMat); ring2.rotation.x = Math.PI / 2; ring2.position.y = -0.16; root.add(ring2);
+  const glowRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.016, 8, 64), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.55 }));
+  glowRing.rotation.x = Math.PI / 2; glowRing.position.y = 0.012; root.add(glowRing);
+  // 台面花纹：八向刻线
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 0.22), goldMat);
+    tick.position.set(Math.sin(a) * 1.12, 0.012, Math.cos(a) * 1.12); tick.rotation.y = a; root.add(tick);
+  }
+  // 氛围光点（缓慢上升）
+  const dust = [];
+  const dustMat = new THREE.MeshBasicMaterial({ color: 0xffe6b0, transparent: true, opacity: 0.55 });
+  for (let i = 0; i < 14; i++) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), dustMat.clone());
+    const a = (i * 137.5) % 360 * Math.PI / 180, r = 0.5 + (i % 5) * 0.22;
+    m.position.set(Math.sin(a) * r, 0.1 + (i % 7) * 0.16, Math.cos(a) * r);
+    m.userData.sp = 0.25 + (i % 4) * 0.12; m.userData.ph = i * 0.9;
+    root.add(m); dust.push(m);
+  }
+
+  let mon = null, monKey = '', raf = 0, lastT = 0, visible = false;
+  const state = { az: 0.55, pol: 0.34, dist: 5.0, auto: true, dragging: false, lastX: 0, lastY: 0, t: 0, asc: false };
+  function setMonster(speciesId, stage, shiny) {
+    const key = (speciesId || 'lumi') + '|' + (stage || 0) + '|' + (shiny ? 1 : 0);
+    if (key === monKey) return;
+    monKey = key;
+    if (mon) { root.remove(mon); disposeObject3(mon); }
+    mon = buildMonster(speciesId || 'lumi', { evolved: stage >= 1, ascend: stage >= 2 });
+    if (shiny) mon.traverse((o) => { if (o.isMesh && o.material && o.material.color) { o.material.color.offsetHSL(0.36, 0, 0); } });
+    mon.position.y = 0.02;
+    root.add(mon);
+  }
+  function disposeObject3(obj) {
+    obj.traverse((o) => {
+      if (o.isSkinnedMesh && o.skeleton && o.skeleton.dispose) o.skeleton.dispose();
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => mm && mm.dispose && mm.dispose());
+    });
+  }
+  function resize() {
+    const w = canvas.clientWidth || 320, h = canvas.clientHeight || 260;
+    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) {
+      renderer.setSize(w, h, false);
+    }
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  function applyCam() {
+    const d = state.dist;
+    camera.position.set(Math.sin(state.az) * Math.cos(state.pol) * d, 0.75 + Math.sin(state.pol) * d, Math.cos(state.az) * Math.cos(state.pol) * d);
+    camera.lookAt(0, 0.72, 0);
+  }
+  function draw(t) {
+    resize(); applyCam();
+    if (mon) {
+      const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
+      mon.rotation.y += dt * 0.22;   // 自动缓慢转台（拖动时暂停）
+      mon.position.y = 0.02 + Math.sin(t / 620) * 0.03;
+    }
+    for (const m of dust) { m.position.y += 0.0006 * m.userData.sp * 16 * 0.05; if (m.position.y > 1.9) m.position.y = 0.08; m.rotation.y += 0.004; }
+    glowRing.material.opacity = 0.4 + Math.sin(t / 900) * 0.16;
+    renderer.render(scene, camera);
+  }
+  function loop(t) { if (!visible) { raf = 0; return; } lastT = t; draw(t); raf = requestAnimationFrame(loop); }
+  function start() { if (visible) return; visible = true; resize(); draw(performance.now()); raf = requestAnimationFrame(loop); }
+  function stop() { visible = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } }
+  function dispose() { stop(); if (mon) { root.remove(mon); disposeObject3(mon); mon = null; } renderer.dispose(); }
+
+  // —— 拖拽旋转（鼠标 + 触屏）——
+  const onDown = (e) => { state.dragging = true; state.auto = false; state.lastX = e.clientX; state.lastY = e.clientY; canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId); };
+  const onMove = (e) => {
+    if (!state.dragging) return;
+    const dx = e.clientX - state.lastX, dy = e.clientY - state.lastY;
+    state.lastX = e.clientX; state.lastY = e.clientY;
+    state.az -= dx * 0.011;
+    state.pol = Math.max(-0.25, Math.min(1.1, state.pol + dy * 0.008));
+  };
+  const onUp = (e) => { state.dragging = false; };
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('pointerleave', onUp);
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); state.dist = Math.max(3.2, Math.min(7.5, state.dist + e.deltaY * 0.002)); }, { passive: false });
+  // 双击 / 双指轻点：恢复自动旋转
+  canvas.addEventListener('dblclick', () => { state.auto = true; });
+
+  return {
+    setMonster, start, stop, dispose,
+    get info() { return { az: state.az, pol: state.pol, dist: state.dist, auto: state.auto, species: monKey }; },
+    zoomBy(d) { state.dist = Math.max(3.2, Math.min(7.5, state.dist + d)); },
+    reset() { state.az = 0.55; state.pol = 0.34; state.dist = 5.0; state.auto = true; },
+    setAuto(v) { state.auto = !!v; },
+    rotateBy(d) { state.az += d; state.auto = false; },
+    renderNow() { draw(performance.now()); },
+  };
+}
+
+/* ================================================================
  * 启动（失败时保持 2D 场景，不影响游玩）
  * ================================================================ */
 let diorama = null;
@@ -3532,6 +3651,7 @@ try {
 if (diorama) {
   // 把 3D 舞台接到游戏回调：trainerReaction / enterBattle / endBattle 会调用
   window.__GY3D = diorama;
+  window.__GYCreateArenaStage = createArenaStage;
 
   // ================================================================
   // 雾锁山门式氛围层：夜雾 + 飘雪/萤火 + 余烬光斑

@@ -569,3 +569,57 @@ html.low-perf #bgPhoto{display:none!important}
 .shop-row .shop-name{font-size:11px;color:var(--g-ink,#e9e4d6);flex:1;line-height:1.3}
 .shop-row .shop-price{font-size:10px;color:var(--g-gold2,#e3c47f);white-space:nowrap}
 @media (max-width:340px){.bag-grid{grid-template-columns:repeat(auto-fill,minmax(64px,1fr))}}
+
+/* ---------------- 阶段 20 · 编队擂台（3D 可旋转 + 左右装备） ---------------- */
+.team-sheet .arena{display:flex;align-items:stretch;gap:8px;margin-bottom:12px}
+.team-sheet .arena-side{display:flex;flex-direction:column;gap:8px;flex:0 0 92px;justify-content:center}
+.team-sheet .arena-mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.team-sheet .arena-top{display:flex;align-items:center;gap:6px;justify-content:center;flex-wrap:wrap}
+.arena-name{font-size:16px;letter-spacing:.05em}
+.team-sheet .arena-stagewrap{position:relative;border-radius:14px;overflow:hidden;border:1px solid rgba(159,232,255,.22);background:
+  radial-gradient(120% 90% at 50% 8%,rgba(120,90,220,.35),transparent 60%),
+  radial-gradient(90% 70% at 50% 100%,rgba(255,190,110,.22),transparent 65%),
+  linear-gradient(180deg,#1b1630,#0d0b18)}
+.team-sheet .arena-stagewrap::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.16) 1px,transparent 1px);background-size:22px 22px;opacity:.5;pointer-events:none}
+.team-sheet .arena-canvas{display:block;width:100%;height:300px;touch-action:none;cursor:grab}
+.team-sheet .arena-canvas:active{cursor:grabbing}
+.team-sheet .arena-badge{position:absolute;left:10px;top:8px;font-size:10px;letter-spacing:.2em;color:#9fe8ff;background:rgba(10,8,20,.55);border:1px solid rgba(159,232,255,.3);border-radius:999px;padding:2px 8px}
+.team-sheet .arena-hp{display:flex;align-items:center;gap:8px;font-size:11px}
+.team-sheet .arena-hp .hp-mini{flex:1;margin:0}
+.team-sheet .arena-foot{display:flex;align-items:center;justify-content:space-between;font-size:11px}
+.team-sheet .arena-reset{padding:2px 10px!important;font-size:11px!important}
+.team-sheet .arena-evo{width:100%;margin-top:2px;font-size:12px!important}
+.team-sheet .arena-gear{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:8px 4px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,rgba(40,34,66,.9),rgba(18,15,32,.9));color:inherit;cursor:pointer;transition:transform .12s,border-color .12s;min-height:82px}
+.team-sheet .arena-gear:hover{transform:translateY(-2px)}
+.team-sheet .arena-gear .ag-label{font-size:10px;letter-spacing:.14em;color:#b9b2d6}
+.team-sheet .arena-gear .ag-icon{width:46px;height:46px;display:flex;align-items:center;justify-content:center}
+.team-sheet .arena-gear .ag-icon svg{width:100%;height:100%;display:block}
+.team-sheet .arena-gear .ag-name{font-size:11px;font-weight:700;line-height:1.2;text-align:center}
+.team-sheet .arena-gear .ag-bonus{font-size:10px;color:#8ff0c0}
+.team-sheet .arena-gear .ag-empty{font-size:11px;color:#7d7599}
+.team-sheet .arena-gear.empty{border-style:dashed;border-color:rgba(255,255,255,.18);background:rgba(20,17,34,.55)}
+.team-sheet .arena-gear.empty .ag-icon{opacity:.35;filter:grayscale(1)}
+.team-listhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:4px 2px 8px}
+.team-listhead .muted{font-size:10px}
+.team-sheet .team-row{cursor:pointer;transition:border-color .12s,box-shadow .12s}
+.team-sheet .team-row.selected{border-color:#9fe8ff!important;box-shadow:0 0 0 1px rgba(159,232,255,.45),0 0 18px rgba(159,232,255,.18)}
+@media (max-width:430px){
+  .team-sheet .arena-side{flex:0 0 78px}
+  .team-sheet .arena-canvas{height:240px}
+  .team-sheet .arena-gear{min-height:74px;padding:6px 2px}
+  .team-sheet .arena-gear .ag-icon{width:38px;height:38px}
+  .team-sheet .arena-name{font-size:14px}
+}
+
+/* 编队列表：横向小卡，点选即换擂台预览（与旧图鉴大卡区分） */
+.team-roster{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+.team-roster::-webkit-scrollbar{height:6px}
+.team-roster::-webkit-scrollbar-thumb{background:rgba(159,232,255,.25);border-radius:999px}
+.team-sheet .team-roster .collect-card{flex:0 0 148px;width:148px;min-width:0;margin:0;padding:10px 8px;scroll-snap-align:start}
+.team-sheet .team-roster .cdim{width:84px;height:84px;margin:2px auto 4px}
+.team-sheet .team-roster .cname{font-size:13px}
+.team-sheet .team-roster .clv{font-size:10px;flex-wrap:wrap;gap:3px}
+.team-sheet .team-roster .btn-row{flex-direction:column;gap:5px}
+.team-sheet .team-roster .btn{width:100%;font-size:11px!important;padding:5px 6px!important}
+.team-sheet .team-roster .skill-box,.team-sheet .team-roster details{display:none}
+.team-sheet .team-roster .active-tag{font-size:9px;padding:1px 6px}

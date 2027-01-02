@@ -1450,12 +1450,14 @@ function currentGoal() {
 }
 
 function openSheet(title, bodyHtml) {
+  disposeArenaStage();
   $('#sheetTitle').textContent = title;
   $('#sheetBody').innerHTML = bodyHtml;
   $('#modal').classList.remove('hidden');
 }
 function closeSheet() {
   $('#modal').classList.add('hidden');
+  disposeArenaStage();
   // 回廊「继续 / 离开」弹窗被关掉（× / 点遮罩 / Esc）时按「带着奖励离开」处理，避免卡在已通关的战斗里
   if (corridorResolve) { const r = corridorResolve; corridorResolve = null; r('leave'); }
 }
@@ -1835,6 +1837,7 @@ function gearTargetMon() {
 
 function renderGearSheet() {
   const m = gearTargetMon();
+  if (!m.equip) m.equip = {};
   const chipHtml = '<div class="card"><div class="row"><b>装备对象</b><span class="pill cyan">先选谁穿</span></div>'
     + '<div class="btn-row" style="margin-top:6px;flex-wrap:wrap;gap:6px">'
     + state.collection.map((x) => '<button class="btn gear-chip' + (x.uid === m.uid ? ' primary' : '') + '" data-uid="' + x.uid + '">' + monName(x) + ' <i style="font-style:normal;opacity:.7">Lv.' + x.level + '</i></button>').join('')
@@ -1874,7 +1877,7 @@ function renderGearSheet() {
       state.gear = state.gear.filter((x) => x.id !== it.id);
       m.equip[it.slot] = it;
       if (old) state.gear.push(old);
-      saveState(); renderHud(); renderGearSheet();
+      saveState(); renderHud(); renderGearSheet(); refreshArenaGear(m);
       toast('已装备 ' + it.name + '（+' + it.val + '）'); sfx('pickup');
     };
   });
@@ -1885,7 +1888,7 @@ function renderGearSheet() {
       if (state.gear.length >= GEAR_CAP) { toast('装备库已满，无法卸下'); return; }
       m.equip[b.dataset.slot] = null;
       state.gear.push(it);
-      saveState(); renderHud(); renderGearSheet();
+      saveState(); renderHud(); renderGearSheet(); refreshArenaGear(m);
       toast('已卸下 ' + it.name);
     };
   });
@@ -1901,11 +1904,147 @@ function renderGearSheet() {
   });
 }
 
+/* ---------------- 编队 · 3D 擂台查看器 ---------------- */
+let arenaStage = null;
+let arenaMon = null;
+
+function getArenaStage() {
+  if (arenaStage) return arenaStage;
+  if (typeof window.__GYCreateArenaStage !== 'function') return null;
+  const c = document.getElementById('arenaCanvas');
+  if (!c) return null;
+  try { arenaStage = window.__GYCreateArenaStage(c); } catch (e) { arenaStage = null; console.warn('[arena] 3D 舞台不可用：', e); }
+  return arenaStage;
+}
+
+function disposeArenaStage() {
+  if (arenaStage) { try { arenaStage.dispose(); } catch (e) {} }
+  arenaStage = null;
+}
+
+function teamMight(m) {
+  const sp = SPECIES_MAP[m.species];
+  return Math.round(sp.base.atk + sp.base.def + sp.base.spd + eqBonus(m, 'weapon') + eqBonus(m, 'armor') + eqBonus(m, 'boots'));
+}
+
+function renderArenaHtml() {
+  const m = arenaMon || activeMon();
+  const sp = SPECIES_MAP[m.species];
+  const d = DIMS[sp.dim];
+  const stage = evoStageOf(m);
+  const evoTag = stage === 2 ? ' ✦✦' : (stage === 1 ? ' ✦' : '');
+  const side = (slot) => {
+    const s = GEAR_SLOT_MAP[slot];
+    if (!m.equip) m.equip = {};
+    const it = m.equip[slot];
+    if (!it) {
+      return '<button class="arena-gear empty" data-slot="' + slot + '" aria-label="' + s.name + ' 空">'
+        + '<span class="ag-label">' + s.name + '</span>'
+        + '<span class="ag-icon">' + bagIconSvg('supply') + '</span>'
+        + '<span class="ag-empty">空位</span>'
+        + '</button>';
+    }
+    const rar = GEAR_RARITY_MAP[it.rarity];
+    const statName = s.stat === 'atk' ? '攻击' : (s.stat === 'def' ? '防御' : '速度');
+    return '<button class="arena-gear" data-slot="' + slot + '" style="border-color:' + rar.color + ';box-shadow:0 0 14px ' + rar.color + '33, inset 0 0 18px ' + rar.color + '22" aria-label="' + s.name + ' ' + it.name + '">'
+      + '<span class="ag-label">' + s.name + '</span>'
+      + '<span class="ag-icon">' + gearIconSvg(slot, it.rarity) + '</span>'
+      + '<span class="ag-name" style="color:' + rar.color + '">' + it.name + '</span>'
+      + '<span class="ag-bonus">' + statName + ' +' + it.val + '</span>'
+      + '</button>';
+  };
+  const canEvo = stage === 0 ? evoStatus(m) : (ascStatus(m) || null);
+  const canDo = stage === 0 ? canEvolveNow(m) : canAscendNow(m);
+  const evoLabel = canEvo
+    ? (canDo ? (stage === 0 ? '✦ 进化为 ' + canEvo.name : '✦✦ 升阶为 ' + canEvo.name) + ' · ' + canEvo.cost + '晶' : (stage === 0 ? '进化' : '升阶') + '需 Lv.' + canEvo.lv + ' · ' + canEvo.cost + '晶')
+    : '';
+  return '<div class="arena" data-uid="' + m.uid + '">'
+    + '<div class="arena-side arena-left">' + side('weapon') + side('armor') + '</div>'
+    + '<div class="arena-mid">'
+    + '<div class="arena-top"><span class="pill ' + sp.dim + '">' + d.name + '</span><b class="arena-name">' + monName(m) + evoTag + '</b><span class="pill cyan">Lv.' + m.level + '</span></div>'
+    + '<div class="arena-stagewrap"><canvas id="arenaCanvas" class="arena-canvas"></canvas><span class="arena-badge">擂台</span></div>'
+    + '<div class="arena-hp"><div class="hp-mini"><i style="width:' + Math.round(m.hp / m.maxHp * 100) + '%"></i></div><span class="muted">HP ' + m.hp + '/' + m.maxHp + '</span></div>'
+    + '<div class="arena-foot"><span class="muted">攻 ' + sp.base.atk + ' · 防 ' + sp.base.def + ' · 速 ' + sp.base.spd + '</span>'
+    + '<button class="btn arena-reset" id="arenaReset">复位</button></div>'
+    + (evoLabel ? '<button class="btn ' + (canDo ? 'primary' : '') + ' team-evo arena-evo" data-uid="' + m.uid + '" ' + (canDo ? '' : 'disabled') + '>' + evoLabel + '</button>' : '')
+    + '</div>'
+    + '<div class="arena-side arena-right">' + side('boots') + '</div>'
+    + '</div>';
+}
+
+// 装备图标：按槽位/稀有度程序化绘制（与背包同一套 SVG 风格）
+function gearIconSvg(slot, rarity) {
+  const rar = GEAR_RARITY_MAP[rarity] || GEAR_RARITY_MAP.common;
+  const col = rar.color, hi = '#ffffff';
+  const defs = '<defs><linearGradient id="gg-' + slot + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + col + '"/><stop offset="1" stop-color="#2a2233"/></linearGradient></defs>';
+  let body = '';
+  if (slot === 'weapon') {
+    body = '<circle cx="48" cy="48" r="30" fill="#1a1526" stroke="' + col + '" stroke-width="2.5"/>'
+      + '<circle cx="48" cy="48" r="22" fill="url(#gg-weapon)" stroke="' + col + '" stroke-width="1.6"/>'
+      + '<circle cx="48" cy="48" r="12" fill="#120e1c" stroke="' + hi + '" stroke-width="1.6" opacity="0.8"/>'
+      + '<path d="M48 18 L54 42 L48 78 L42 42 Z" fill="' + hi + '" opacity="0.85"/>'
+      + '<circle cx="48" cy="48" r="4" fill="' + col + '"/>'
+      + '<path d="M22 24 l6 6 M74 24 l-6 6 M22 72 l6 -6 M74 72 l-6 -6" stroke="' + col + '" stroke-width="2.4" stroke-linecap="round"/>';
+  } else if (slot === 'armor') {
+    body = '<path d="M48 12 L76 22 V48 C76 64 64 76 48 84 C32 76 20 64 20 48 V22 Z" fill="url(#gg-armor)" stroke="' + col + '" stroke-width="2.5"/>'
+      + '<path d="M48 20 V76" stroke="' + hi + '" stroke-width="2" opacity="0.35"/>'
+      + '<path d="M30 32 H66 M30 50 H66 M30 64 H66" stroke="' + hi + '" stroke-width="1.8" opacity="0.5"/>'
+      + '<path d="M48 24 L58 36 L48 52 L38 36 Z" fill="' + hi + '" opacity="0.7"/>';
+  } else {
+    body = '<path d="M30 62 C30 52 42 50 48 58 C54 50 66 52 66 62 L66 68 H56 L54 80 H42 L40 68 H30 Z" fill="url(#gg-boots)" stroke="' + col + '" stroke-width="2.5"/>'
+      + '<path d="M48 20 L56 34 L48 48 L40 34 Z" fill="' + hi + '" opacity="0.8"/>'
+      + '<path d="M28 74 H68" stroke="' + col + '" stroke-width="3" stroke-linecap="round"/>';
+  }
+  return '<svg viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' + defs + body + '</svg>';
+}
+
+// 换装后只刷新擂台左右两栏（保留 3D 舞台不重建）
+function refreshArenaGear(m) {
+  const holder = document.querySelector('.team-sheet .arena');
+  if (!holder) return;
+  if (m && arenaMon && m.uid !== arenaMon.uid) return;
+  const mon = m || arenaMon || activeMon();
+  const tmp = document.createElement('div');
+  tmp.innerHTML = renderArenaHtml();
+  const fresh = tmp.querySelector('.arena');
+  if (!fresh) return;
+  const oldCanvas = document.getElementById('arenaCanvas');
+  const freshCanvas = fresh.querySelector('#arenaCanvas');
+  // 保留原画布（3D 渲染上下文不重建），只替换左右两栏
+  if (oldCanvas && freshCanvas) freshCanvas.replaceWith(oldCanvas);
+  holder.replaceWith(fresh);
+  document.querySelectorAll('.team-sheet .arena-gear').forEach((b) => {
+    b.onclick = () => { if (arenaMon) gearTargetUid = arenaMon.uid; renderGearSheet(); sfx('click'); };
+  });
+  const rst = document.getElementById('arenaReset');
+  if (rst && arenaStage) rst.onclick = () => arenaStage.reset();
+}
+
+function bindArena(mon) {
+  const st = getArenaStage();
+  if (!st) return;
+  st.setMonster(mon.species, evoStageOf(mon), mon.shiny === true);
+  st.start();
+  const rst = document.getElementById('arenaReset');
+  if (rst) rst.onclick = () => { st.reset(); };
+  const c = document.getElementById('arenaCanvas');
+  if (c) {
+    // 触屏：单指拖动旋转，双指缩放（简化：上下拖 = 俯仰，左右拖 = 旋转）
+    let pinch = null;
+    c.addEventListener('touchstart', (e) => { if (e.touches.length === 2) pinch = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); }, { passive: true });
+    c.addEventListener('touchmove', (e) => { if (e.touches.length === 2 && pinch) { const d2 = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); st.zoomBy((pinch - d2) * 0.01); pinch = d2; } }, { passive: true });
+    c.addEventListener('touchend', () => { pinch = null; }, { passive: true });
+  }
+}
+
 function renderTeamSheet(edit = false) {
-  const html = '<div class="collect-grid">' + state.collection.map((m) => {
+  const cur = arenaMon && state.collection.some((x) => x.uid === arenaMon.uid) ? arenaMon : activeMon();
+  arenaMon = cur;
+  const list = state.collection.map((m) => {
     const sp = SPECIES_MAP[m.species];
     const d = DIMS[sp.dim];
     const active = m.uid === state.activeUid;
+    const selected = m.uid === cur.uid;
     const ev = evoStatus(m);
     const stage = evoStageOf(m);
     const asc = ascStatus(m);
@@ -1918,7 +2057,7 @@ function renderTeamSheet(edit = false) {
     } else if (asc) {
       evoBtn = '<button class="btn ' + (canAscendNow(m) ? 'primary' : '') + ' team-evo" data-uid="' + m.uid + '" ' + (canAscendNow(m) ? '' : 'disabled') + '>' + (canAscendNow(m) ? '✦✦ 升阶为 ' + asc.name + ' · ' + asc.cost + '水晶' : '升阶需 Lv.' + asc.lv + ' · ' + asc.cost + '水晶') + '</button>';
     }
-    return '<div class="collect-card' + (active ? ' active' : '') + '">'
+    return '<div class="collect-card team-row' + (selected ? ' selected' : '') + (active ? ' active' : '') + '" data-uid="' + m.uid + '">'
       + (active ? '<span class="active-tag">出战</span>' : '')
       + '<canvas class="cdim" data-uid="' + m.uid + '" data-evo="' + stage + '" width="180" height="180"></canvas>'
       + '<div class="cname">' + monName(m) + '</div>'
@@ -1928,18 +2067,57 @@ function renderTeamSheet(edit = false) {
       + (edit ? '' : '<div class="btn-row"><button class="btn ' + (active ? '' : 'primary') + ' team-active" data-uid="' + m.uid + '" ' + (active ? 'disabled' : '') + '>' + (active ? '当前出战' : '设为出战') + '</button>' + evoBtn + '</div>')
       + skillBoxHtml(m)
       + '</div>';
-  }).join('') + '</div>';
-  openSheet('编队', html + '<p class="muted" style="margin:10px 2px 0;line-height:1.6">进化会改变外形、提升属性并解锁一个专属技能。需要达到指定等级并消耗光之水晶（击败首领、首次收录图鉴、拾取结晶获得）。进化形态达到 14 级以上可「✦✦ 升阶」：属性再涨约五成、专属技升级为升阶技。</p>'
-    + '<p class="muted" style="margin:6px 2px 0;line-height:1.6">技能强化：用金币把任意技能升到 Lv.3（每级威力 +20%，命中 +3%）。点卡片下方「技能强化」展开。</p>');
+  }).join('');
+  const html = '<div class="team-sheet">'
+    + renderArenaHtml()
+    + '<div class="team-listhead"><b>我的编队</b><span class="muted">共 ' + state.collection.length + ' 只 · 点卡片切换擂台预览，点「设为出战」决定出场</span></div>'
+    + '<div class="team-roster">' + list + '</div>'
+    + '<p class="muted" style="margin:10px 2px 0;line-height:1.6">进化会改变外形、提升属性并解锁一个专属技能。需要达到指定等级并消耗光之水晶（击败首领、首次收录图鉴、拾取结晶获得）。进化形态达到 14 级以上可「✦✦ 升阶」：属性再涨约五成、专属技升级为升阶技。</p>'
+    + '<p class="muted" style="margin:6px 2px 0;line-height:1.6">技能强化：用金币把任意技能升到 Lv.3（每级威力 +20%，命中 +3%）。点卡片下方「技能强化」展开。</p>'
+    + '</div>';
+  openSheet('编队', html);
+  bindArena(cur);
+  document.querySelectorAll('#sheetBody .team-row').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      const m = state.collection.find((x) => x.uid === card.dataset.uid);
+      if (!m) return;
+      arenaMon = m;
+      document.querySelectorAll('#sheetBody .team-row').forEach((c) => c.classList.toggle('selected', c === card));
+      const old = document.getElementById('arenaStageHolder');
+      const html2 = renderArenaHtml();
+      const holder = document.querySelector('.arena');
+      if (holder) { holder.outerHTML = html2; bindArena(m); }
+      sfx('click');
+    });
+  });
   document.querySelectorAll('.team-active').forEach((b) => {
-    b.onclick = () => { state.activeUid = b.dataset.uid; saveState(); renderHud(); renderTeamSheet(); toast(SPECIES_MAP[activeMon().species].name + ' 已出战'); };
+    b.onclick = () => {
+      state.activeUid = b.dataset.uid; saveState(); renderHud();
+      const m = state.collection.find((x) => x.uid === state.activeUid) || activeMon();
+      arenaMon = m;
+      renderTeamSheet(); toast(SPECIES_MAP[activeMon().species].name + ' 已出战');
+    };
   });
   document.querySelectorAll('#sheetBody .cdim').forEach((c) => {
     const m = state.collection.find((x) => x.uid === c.dataset.uid);
     if (m) drawMonsterOnCanvas(c, m.species, 'up', evoStageOf(m), m.shiny === true);
   });
+  document.querySelectorAll('.team-sheet .arena-gear').forEach((b) => {
+    b.onclick = () => {
+      if (arenaMon) gearTargetUid = arenaMon.uid;
+      renderGearSheet();
+      sfx('click');
+    };
+  });
   document.querySelectorAll('.team-evo').forEach((b) => {
-    b.onclick = () => evolveMonster(b.dataset.uid);
+    b.onclick = () => {
+      if (evolveMonster(b.dataset.uid)) {
+        const m = state.collection.find((x) => x.uid === b.dataset.uid);
+        if (m) arenaMon = m;
+        renderTeamSheet();
+      }
+    };
   });
   document.querySelectorAll('.sk-up').forEach((b) => {
     b.onclick = () => { if (upgradeSkill(b.dataset.uid, b.dataset.move)) renderTeamSheet(); };
@@ -3363,7 +3541,8 @@ if (/[?&]dev=1\b/.test(location.search)) {
     doPlayerMove, doBait, doHeal, doSwap, enemyTurn, retreatBattle,
     corridorInfo, startCorridor, corridorNextFloor, corridorEnemy, corridorEnemyDef, corridorChoose,
     claimCorridorReward, weekStr, migrateSave, SAVE_VERSION,
-    rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet,
+    rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet, renderTeamSheet,
+    get arenaInfo() { return arenaStage ? arenaStage.info : null; },
   idleFight, setIdle, IDLE_INTERVAL, grantMonXp, addTrainerXp,
     saveCheckpoint, restoreCheckpoint, checkpointInfo, clearCheckpoint, armCheckpoint, buildCheckpoint,
     parseSaveText, importSaveText, exportSaveText, applyLowPerfSetting, renderShopSheet, renderBagSheet, showFirstBattleGuide, showDefeatGuide, showStory, STORY_INTRO, STORY_Z2, STORY_END, STORY_B4,
