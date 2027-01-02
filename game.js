@@ -191,7 +191,7 @@ const RANKS = ['见习训练师', '初级训练师', '精英训练师', '渊行�
 
 /* ---------------- 存档 ---------------- */
 const SAVE_KEY = 'guangyuan3088_v1';
-const SAVE_VERSION = 4;
+const SAVE_VERSION = 5;
 let state = null;
 
 // 存档版本迁移：老档（v1 / 无版本号）补齐新字段后升级到当前版本。
@@ -219,8 +219,16 @@ function migrateSave(s) {
     if (typeof s.idleOn !== 'boolean') s.idleOn = false;
     s.v = 4;
   }
+  if (v < 5) {
+    if (typeof s.checkpoint !== 'object' || s.checkpoint === null) s.checkpoint = null;
+    if (typeof s.checkpoints !== 'number') s.checkpoints = 0;
+    s.v = 5;
+  }
   if (typeof s.drinks !== 'number') s.drinks = 0;
   if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
+  if (typeof s.autoCheckpoint !== 'boolean') s.autoCheckpoint = true;
+  if (typeof s.checkpoint !== 'object' || s.checkpoint === null) s.checkpoint = null;
+  if (typeof s.checkpoints !== 'number') s.checkpoints = 0;
   return true;
 }
 
@@ -346,8 +354,11 @@ function newState() {
     storySeen: [], tutorialSeen: [], achievements: [], createdAt: Date.now(),
     daily: { date: '', done: false, wins: 0 },
     corridor: { week: '', best: 0, claimed: 0, bestEver: 0, runs: 0 },
-    autoBattle: false
-    ,idleOn: false
+    autoBattle: false,
+    idleOn: false,
+    autoCheckpoint: true,
+    checkpoint: null,
+    checkpoints: 0
   };
 }
 
@@ -413,6 +424,7 @@ function loadState() {
     s.zoneIdx = clamp(s.zoneIdx | 0, 0, ZONES.length - 1);
     s.baits = Math.max(0, s.baits | 0); s.potions = Math.max(0, s.potions | 0); s.drinks = Math.max(0, s.drinks | 0);
     if (typeof s.autoBattle !== 'boolean') s.autoBattle = false;
+    if (typeof s.autoCheckpoint !== 'boolean') s.autoCheckpoint = true;
     if (![1, 2, 3].includes(s.battleSpeed)) s.battleSpeed = 1;
     s.coins = Math.max(0, s.coins | 0); s.crystals = Math.max(0, s.crystals | 0);
     s.trainerLv = Math.max(1, s.trainerLv | 0); s.xp = Math.max(0, s.xp | 0);
@@ -420,6 +432,8 @@ function loadState() {
     if (typeof s.cleared !== 'boolean') s.cleared = false;
     if (!s.seen || typeof s.seen !== 'object') s.seen = {};
     if (!s.caught || typeof s.caught !== 'object') s.caught = {};
+    if (typeof s.checkpoints !== 'number' || !isFinite(s.checkpoints)) s.checkpoints = 0;
+    if (s.checkpoint && typeof s.checkpoint !== 'object') s.checkpoint = null;
     if (!s.collection.some((m) => m.uid === s.activeUid)) s.activeUid = s.collection[0].uid;
     return s;
   } catch (e) { return null; }
@@ -427,6 +441,94 @@ function loadState() {
 
 function saveState() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+}
+
+/* ---------------- 战斗前自动存档点（checkpoint） ----------------
+   开战前把「可回档的状态」存进 state.checkpoint，随存档一起落盘。
+   规则：
+   - 野生遇敌 / 首领战 / 剧情战 / 每日试炼 / 回廊：开战前自动存一次，同一场战斗（连战换敌）不重复覆盖。
+   - 战斗结束（无论胜负）后自动存档点被清掉：败仗或误操作可以「回到战斗前」，不会污染进度。
+   - 回廊跨层保留（每层开战前刷新），回档后从回廊第 1 层重来，已拿的层间奖励作废。
+   - 任何「已被消费」的东西都随快照一起还原：金币、水晶、被消耗的诱饵/凝胶/饮料/经验书、被捕获的新怪兽、
+     导致的升级、成就、每日试炼完成状态、回廊最佳层数等。
+   - 设置里可关闭自动存档点；手动存档点（导出档 / 本机快照）是另一条通路，见 settings 面板。 */
+let checkpointArmed = false;   // 本次开战前是否已写入
+function buildCheckpoint(label) {
+  let snap;
+  try { snap = JSON.parse(JSON.stringify(state)); } catch (e) { return null; }
+  if (!snap || typeof snap !== 'object') return null;
+  // 快照自身不携带上一份 checkpoint，避免递归膨胀
+  snap.checkpoint = null;
+  delete snap.activeBattleId;
+  return {
+    at: Date.now(), label: label || '战斗前',
+    snap: snap
+  };
+}
+function saveCheckpoint(label) {
+  if (!state || state.autoCheckpoint === false) return false;
+  const cp = buildCheckpoint(label || '战斗前');
+  if (!cp) return false;
+  state.checkpoint = cp;
+  checkpointArmed = true;
+  state.checkpoints = (state.checkpoints || 0) + 1;
+  saveState();
+  return true;
+}
+function clearCheckpoint() {
+  if (state && state.checkpoint) { state.checkpoint = null; saveState(); }
+  checkpointArmed = false;
+}
+function checkpointInfo() {
+  const cp = state && state.checkpoint;
+  if (!cp || !cp.snap || typeof cp.snap !== 'object') return null;
+  const s = cp.snap;
+  const when = new Date(cp.at || 0);
+  const pad = (n) => String(n).padStart(2, '0');
+  const time = when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate()) + ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes());
+  return {
+    label: cp.label || '战斗前', when: time,
+    zone: s.zoneIdx >= 0 && ZONES[s.zoneIdx] ? ZONES[s.zoneIdx].id : '',
+    coins: s.coins | 0, crystals: s.crystals | 0,
+    trainerLv: s.trainerLv | 0,
+    monsters: Array.isArray(s.collection) ? s.collection.length : 0
+  };
+}
+// 回到最近一次自动存档点：还原战前状态并安全退出战斗场景
+function restoreCheckpoint() {
+  const cp = state && state.checkpoint;
+  if (!cp || !cp.snap || typeof cp.snap !== 'object' || !Array.isArray(cp.snap.collection) || !cp.snap.collection.length) { toast('没有可用的战斗前存档点'); return false; }
+  if (battleState.active) {
+    if (battleState.busy) { toast('当前回合结算中，稍等片刻再回档'); return false; }
+    if (typeof corridorResolve === 'function' && corridorResolve) { corridorResolve = null; }
+    corridorRun = null;
+    battleState.active = false;
+    $('#battle').classList.add('hidden');
+    document.getElementById('app').classList.remove('is-battle');
+    if (window.__GY3D && window.__GY3D.setBattle) window.__GY3D.setBattle({ active: false });
+    if (typeof window.__applyZoneBg === 'function') window.__applyZoneBg(zone().id);
+  }
+  try {
+    const raw = JSON.parse(JSON.stringify(cp.snap));
+    raw.checkpoint = null;
+    if (!migrateSave(raw)) throw new Error('bad snapshot');
+    if (!Array.isArray(raw.collection) || !raw.collection.length || !raw.collection.every(isMon)) throw new Error('bad snapshot');
+    // 保留当前自动存档点开关与统计，其余全部还原
+    raw.checkpoints = state.checkpoints || 0;
+    if (typeof state.autoCheckpoint === 'boolean') raw.autoCheckpoint = state.autoCheckpoint;
+    state = raw;
+    state.checkpoint = { at: cp.at, label: cp.label, snap: JSON.parse(JSON.stringify(raw)) };
+    state.checkpoint.snap.checkpoint = null;
+  } catch (e) { toast('存档点数据损坏，无法回档'); return false; }
+  // 回到开战前：存档点保留（下次开战会被新快照覆盖），并解除「已存档」标记，保证下一场遇敌重新存档
+  checkpointArmed = false;
+  saveState(); renderHud();
+  return true;
+}
+// 开战前自动存档：同一场战斗（连战换敌）只存一次
+function armCheckpoint(label) {
+  if (checkpointArmed && state && state.checkpoint) return;
+  saveCheckpoint(label);
 }
 
 const activeMon = () => state.collection.find((m) => m.uid === state.activeUid) || state.collection[0];
@@ -1499,6 +1601,7 @@ function corridorEnemy(floor) {
 function corridorNextFloor() {
   if (!corridorRun) corridorRun = { floor: 0 };
   corridorRun.floor++;
+  checkpointArmed = false; // 每层进战前刷新存档点（回档回到本层开战前）
   if (typeof window.__applyZoneBg === 'function') window.__applyZoneBg('corridor'); // 回廊战斗换走廊照片背景
   const en = corridorEnemy(corridorRun.floor);
   enterBattle(en, false);
@@ -1849,6 +1952,7 @@ const GUIDE_TIPS = [
   { k: '凝胶', t: '急救凝胶回复约 45% HP，别等到丝血才用。' },
   { k: '事件点', t: '每区有 2 个事件点（发光的 NPC 或石碑）：走近后点「探索」即可触发。NPC 对战奖励丰厚，石碑会给光尘记载与水晶。' },
   { k: '回廊', t: '通关 B-03 后开放「光渊回廊」：无尽层数、每周一刷新。每过一层拿金币，可继续或离开；本周最佳达到 5 / 10 / 15 层可在任务面板领周常奖励。' }
+  ,{ k: '存档点', t: '每场战斗开打前自动存一次档，战斗结束后自动清除。打输了或误投了诱饵？在战斗里点「撤退」回安全区，或在设置里点「回到战斗前」撤销这一战的花费与捕获。' }
 ];
 function renderGuideSheet() {
   const z = zone(), bossSp = SPECIES_MAP[z.boss.id];
@@ -2063,6 +2167,50 @@ function renderSettingsSheet() {
     $('#closeImport').onclick = () => renderSettingsSheet();
     $('#doImport').onclick = () => { const ok = importSaveText($('#saveIn').value); if (!ok) toast('存档码无效，请检查后重试'); };
   };
+  // 战斗前自动存档点卡片：插在「存档」卡片之后
+  (() => {
+    const cp = checkpointInfo();
+    const holder = document.createElement('div');
+    holder.innerHTML = '<div class="card"><div class="row"><b>战斗前自动存档点</b>'
+      + '<span class="pill ' + (cp ? 'cyan' : '') + '" id="cpState">' + (cp ? '就绪' : '无') + '</span></div>'
+      + '<p class="muted" style="margin:6px 0 10px;line-height:1.6">'
+      + (cp
+        ? '最近存档：' + cp.label + ' · ' + cp.when + ' · ' + cp.zone + ' · 金币 ' + cp.coins + ' · 水晶 ' + cp.crystals + ' · 队伍 ' + cp.monsters + ' 只'
+        : '尚未遇敌。下一场战斗（野外 / 首领 / 剧情 / 每日 / 回廊）开战前会自动存档一次；战斗结束（无论胜负）后存档点自动清除。')
+      + '</p>'
+      + '<p class="muted" style="margin:0 0 10px;line-height:1.6">战斗中点「撤退」只退回安全区并回满血，不消耗存档点；点「回到战斗前」可撤销这一战里花掉的金币/道具与捕获，回到开战前那一刻。</p>'
+      + '<div class="btn-row" style="flex-wrap:wrap">'
+      + '<button class="btn primary" id="cpRestore" ' + (cp ? '' : 'disabled') + '>回到战斗前</button>'
+      + '<button class="btn" id="cpToggle">' + (state.autoCheckpoint === false ? '自动存档点：关' : '自动存档点：开') + '</button>'
+      + '</div></div>';
+    const card = holder.firstChild;
+    const body = $('#sheetBody');
+    // 找第二个 card（存档卡）之后插入
+    const cards = body.querySelectorAll('.card');
+    const anchor = cards[1] || cards[cards.length - 1];
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor.nextSibling);
+    else body.appendChild(card);
+    const cpRestore = $('#cpRestore');
+    if (cpRestore) cpRestore.onclick = () => {
+      const info = checkpointInfo();
+      if (!info) { toast('没有可用的存档点'); return; }
+      openSheet('回到战斗前？', '<div class="card"><b>' + info.label + '（' + info.when + '）</b>'
+        + '<p class="muted" style="margin:8px 0 0;line-height:1.7">将把进度还原到 ' + info.when + ' 的状态：金币 ' + info.coins + ' · 水晶 ' + info.crystals + ' · 训练师 Lv.' + info.trainerLv + ' · 队伍 ' + info.monsters + ' 只。<br>这一战里获得或消耗的货币、道具、捕获、升级、成就与每日/回廊进度都会一并作废。</p></div>'
+        + '<div class="btn-row"><button class="btn" id="cpNo">取消</button><button class="btn primary" id="cpYes">确认回到战斗前</button></div>');
+      $('#cpNo').onclick = () => renderSettingsSheet();
+      $('#cpYes').onclick = () => {
+        const ok = restoreCheckpoint();
+        if (ok) { closeSheet(); toast('已回到战斗前 · 金币 ' + (state.coins | 0), 2200); }
+      };
+    };
+    const cpToggle = $('#cpToggle');
+    if (cpToggle) cpToggle.onclick = () => {
+      state.autoCheckpoint = state.autoCheckpoint === false;
+      saveState();
+      renderSettingsSheet();
+      toast(state.autoCheckpoint ? '已开启战斗前自动存档点' : '已关闭战斗前自动存档点');
+    };
+  })();
   const paintPwa = () => {
     PWA.status().then((st) => {
       const el = $('#pwaState'); if (!el) return;
@@ -2175,6 +2323,15 @@ function calcDamage(att, def, move) {
 const effSpd = (m) => Math.round(((m && m.spd ? m.spd : 0) + eqBonus(m, 'boots')) * (m && m.trait === 'spd' ? 1.1 : 1));
 
 function enterBattle(enemy, isBoss) {
+  // 开战前自动存档点（同一场连战只存一次；不把「已战斗」状态写进快照）
+  if (!checkpointArmed) {
+    checkpointArmed = true;
+    const label = enemy && enemy.corridor ? '回廊第 ' + (enemy.corridorFloor || 1) + ' 层前'
+      : enemy && enemy.daily ? '每日试炼前'
+      : enemy && enemy.eventId ? '剧情战前'
+      : isBoss ? '首领战前' : '野外遇敌前';
+    if (!saveCheckpoint(label)) checkpointArmed = false; // 关闭自动存档点时保持未武装
+  }
   const ally = activeMon();
   battleState = {
     active: true, enemy, ally, isBoss, round: 1, busy: false,
@@ -2850,6 +3007,9 @@ function endBattle() {
   battleState.bind = 0;
   // 脱离或结束战斗后，全队血条恢复满（含撤退、全灭、捕获、通关等所有战斗结束路径）
   healAllParty();
+  // 战斗结束（无论胜负）：自动存档点完成使命，清掉以免占用 / 误用
+  if (state) { state.checkpoint = null; }
+  checkpointArmed = false;
   saveState();
   $('#battle').classList.add('hidden');
   document.getElementById('app').classList.remove('is-battle');
@@ -2933,6 +3093,16 @@ function init() {
 
   $('#btlFlee').onclick = retreatBattle;
   $('#btlSpeed').onclick = () => { setBattleSpeed(battleSpeed >= 3 ? 1 : battleSpeed + 1); sfx('click'); };
+  // 战斗中的「回到战斗前」：撤离当前战斗并把进度还原到开战前（保留存档点；仅当自动存档点已存在）
+  $('#btlCheckpoint').onclick = () => {
+    if (!state || !state.checkpoint) { toast('没有可用的战斗前存档点'); return; }
+    if (battleState.busy) { toast('当前回合结算中，稍等片刻再回档'); return; }
+    openSheet('回到战斗前？', '<div class="card"><b>确认回档</b>'
+      + '<p class="muted" style="margin:8px 0 0;line-height:1.7">将退出当前战斗，并把进度还原到开战前那一刻：这一战里花掉的金币/道具、捕获的怪兽、获得的经验与升级都会作废。</p></div>'
+      + '<div class="btn-row"><button class="btn" id="cpNo2">继续战斗</button><button class="btn primary" id="cpYes2">确认回到战斗前</button></div>');
+    $('#cpNo2').onclick = closeSheet;
+    $('#cpYes2').onclick = () => { const ok = restoreCheckpoint(); if (ok) { closeSheet(); toast('已回到战斗前 · 金币 ' + (state.coins | 0), 2200); } };
+  };
   $('#itemBack').onclick = () => { closePanels(); };
   $('#swapBack').onclick = () => { closePanels(); };
   $('#endingClose').onclick = () => {
@@ -2996,7 +3166,9 @@ if (/[?&]dev=1\b/.test(location.search)) {
     corridorInfo, startCorridor, corridorNextFloor, corridorEnemy, corridorEnemyDef, corridorChoose,
     claimCorridorReward, weekStr, migrateSave, SAVE_VERSION,
     rollGear, eqBonus, GEAR_SLOTS, GEAR_RARITY_MAP, GEAR_CAP, renderGearSheet,
-    idleFight, setIdle, IDLE_INTERVAL, grantMonXp, addTrainerXp,
+  idleFight, setIdle, IDLE_INTERVAL, grantMonXp, addTrainerXp,
+    saveCheckpoint, restoreCheckpoint, checkpointInfo, clearCheckpoint, armCheckpoint, buildCheckpoint,
+    get checkpointArmed() { return checkpointArmed; },
     get audio() { return AudioFX; }, sfx,
     get gy3d() { return window.__GY3D || null; },
     getZone() { return zone(); }, newState,
